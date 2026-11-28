@@ -292,3 +292,4 @@ const PipelineView: React.FC<PipelineViewProps> = ({ result, onRunFix }) => {
 };
 
 export default PipelineView;
+

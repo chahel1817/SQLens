@@ -819,6 +819,67 @@
   overflow: hidden;
 }
 
+.visualPlanMaximized {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  height: 100vh;
+  width: 100vw;
+  border-radius: 0;
+  background: var(--bg-page);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.planActionBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-card);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.planActionBtn:hover {
+  border-color: var(--brand-accent);
+  transform: translateY(-1px);
+}
+
+.planZoomBar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px 8px;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.planZoomBtn {
+  background: none;
+  border: none;
+  color: var(--text-main);
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.planZoomBtn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .visualPlanHeader {
   padding: 20px 24px;
   background: rgba(255, 255, 255, 0.02);

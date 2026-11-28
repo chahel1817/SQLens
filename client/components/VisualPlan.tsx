@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
     Layers,
     Search,
@@ -15,7 +15,11 @@ import {
     Cpu,
     HardDrive,
     TrendingUp,
-    AlertTriangle
+    AlertTriangle,
+    Maximize2,
+    Minimize2,
+    ZoomIn,
+    ZoomOut
 } from 'lucide-react';
 import styles from '../app/page.module.css';
 import { ExplainPlanNode, ExplainPlanWrapper } from './types';
@@ -227,6 +231,28 @@ const PlanNode: React.FC<PlanNodeProps> = ({ node, depth = 0, totalRootCost, tot
 };
 
 const VisualPlan: React.FC<{ plan: ExplainPlanWrapper[] | null }> = ({ plan }) => {
+    const [isMaximized, setIsMaximized] = useState(false);
+    const [zoom, setZoom] = useState(1);
+
+    useEffect(() => {
+        if (!isMaximized) return;
+
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                setIsMaximized(false);
+            }
+        };
+
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        window.addEventListener('keydown', handleKeyDown);
+
+        return () => {
+            document.body.style.overflow = previousOverflow;
+            window.removeEventListener('keydown', handleKeyDown);
+        };
+    }, [isMaximized]);
+
     if (!plan || !plan[0] || !plan[0].Plan) {
         return (
             <div className={styles.emptyPlan}>
@@ -246,9 +272,13 @@ const VisualPlan: React.FC<{ plan: ExplainPlanWrapper[] | null }> = ({ plan }) =
     const totalBlocks = sharedHit + sharedRead;
     const bufferRatio = totalBlocks > 0 ? Math.round((sharedHit / totalBlocks) * 100) : null;
 
+    const adjustZoom = (delta: number) => {
+        setZoom((prev) => Math.min(1.25, Math.max(0.55, Math.round((prev + delta) * 100) / 100)));
+    };
+
     return (
-        <div className={styles.visualPlanContainer}>
-            <div className={styles.visualPlanHeader}>
+        <div className={isMaximized ? styles.visualPlanMaximized : styles.visualPlanContainer}>
+            <div className={styles.visualPlanHeader} style={{ flexWrap: 'wrap', gap: 12 }}>
                 <div className={styles.headerLeft}>
                     <div className={styles.headerTitle}>
                         <Activity size={18} color="var(--brand-pink)" />
@@ -256,7 +286,7 @@ const VisualPlan: React.FC<{ plan: ExplainPlanWrapper[] | null }> = ({ plan }) =
                     </div>
                     <p>Interactive tree representing the engine&apos;s execution path and 8KB buffer I/O.</p>
                 </div>
-                <div className={styles.headerStats}>
+                <div className={styles.headerStats} style={{ flexWrap: 'wrap', alignItems: 'center' }}>
                     <div className={styles.headerStatBox}>
                         <span>Total Cost</span>
                         <strong>{totalCost}</strong>
@@ -279,11 +309,64 @@ const VisualPlan: React.FC<{ plan: ExplainPlanWrapper[] | null }> = ({ plan }) =
                             <strong>{bufferRatio}% ({sharedHit}/{totalBlocks})</strong>
                         </div>
                     )}
+
+                    {isMaximized && (
+                        <div className={styles.planZoomBar}>
+                            <button
+                                type="button"
+                                className={styles.planZoomBtn}
+                                onClick={() => adjustZoom(-0.1)}
+                                title="Zoom out"
+                            >
+                                <ZoomOut size={14} />
+                            </button>
+                            <span style={{ minWidth: 40, textAlign: 'center', fontWeight: 700 }}>
+                                {Math.round(zoom * 100)}%
+                            </span>
+                            <button
+                                type="button"
+                                className={styles.planZoomBtn}
+                                onClick={() => adjustZoom(0.1)}
+                                title="Zoom in"
+                            >
+                                <ZoomIn size={14} />
+                            </button>
+                            <button
+                                type="button"
+                                className={styles.planZoomBtn}
+                                onClick={() => setZoom(0.8)}
+                                title="Fit view"
+                                style={{ fontSize: '0.72rem', fontWeight: 700 }}
+                            >
+                                Fit
+                            </button>
+                        </div>
+                    )}
+
+                    <button
+                        type="button"
+                        className={styles.planActionBtn}
+                        onClick={() => {
+                            if (isMaximized) {
+                                setIsMaximized(false);
+                                setZoom(1);
+                            } else {
+                                setIsMaximized(true);
+                            }
+                        }}
+                        title={isMaximized ? 'Exit Fullscreen (Esc)' : 'Maximize Execution Plan'}
+                    >
+                        {isMaximized ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                        {isMaximized ? 'Close (Esc)' : 'Maximize'}
+                    </button>
                 </div>
             </div>
 
-            <div className={styles.planTreeScroll}>
-                <div className={styles.planTree}>
+            <div className={styles.planTreeScroll} style={isMaximized ? { padding: '28px 40px' } : undefined}>
+                <div
+                    className={styles.planTree}
+                    style={isMaximized && zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'top left' } : undefined}
+                >
                     <PlanNode
                         node={rootNode}
                         totalRootCost={totalCost}
