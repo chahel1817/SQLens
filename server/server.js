@@ -9,7 +9,9 @@ const statsRoutes = require('./routes/statsRoutes');
 const app = express();
 
 // Middleware
-app.use(cors());
+app.use(cors({
+    exposedHeaders: ['X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset', 'Retry-After'],
+}));
 app.use(express.json());
 
 // Routes
