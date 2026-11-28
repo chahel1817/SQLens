@@ -357,13 +357,60 @@ exports.extractPlanMetrics = (plan) => {
 
 
 // ═══════════════════════════════════════════════════════
-//  LAYER 2: AI-POWERED DEEP ANALYSIS (OpenRouter)
+//  LAYER 2: AI-POWERED DEEP ANALYSIS (OpenRouter + Circuit Breaker)
 // ═══════════════════════════════════════════════════════
+
+const CIRCUIT_FAILURE_THRESHOLD = 3;
+const CIRCUIT_COOLDOWN_MS = 60000;
+
+const aiCircuitBreaker = {
+    state: 'CLOSED', // 'CLOSED' | 'OPEN' | 'HALF_OPEN'
+    failures: 0,
+    openedUntil: 0,
+    lastError: null,
+};
+
+const getCircuitStatus = () => {
+    const now = Date.now();
+    let effectiveState = aiCircuitBreaker.state;
+    if (effectiveState === 'OPEN' && now >= aiCircuitBreaker.openedUntil) {
+        effectiveState = 'HALF_OPEN';
+    }
+    const retryAfterSeconds = effectiveState === 'OPEN'
+        ? Math.max(1, Math.ceil((aiCircuitBreaker.openedUntil - now) / 1000))
+        : 0;
+
+    return {
+        state: effectiveState,
+        failures: aiCircuitBreaker.failures,
+        failureThreshold: CIRCUIT_FAILURE_THRESHOLD,
+        retryAfterSeconds,
+        lastError: aiCircuitBreaker.lastError,
+    };
+};
+
+exports.getCircuitStatus = getCircuitStatus;
+
+const recordCircuitSuccess = () => {
+    aiCircuitBreaker.state = 'CLOSED';
+    aiCircuitBreaker.failures = 0;
+    aiCircuitBreaker.openedUntil = 0;
+    aiCircuitBreaker.lastError = null;
+};
+
+const recordCircuitFailure = (reason) => {
+    aiCircuitBreaker.failures += 1;
+    aiCircuitBreaker.lastError = reason || 'Provider error';
+    if (aiCircuitBreaker.state === 'HALF_OPEN' || aiCircuitBreaker.failures >= CIRCUIT_FAILURE_THRESHOLD) {
+        aiCircuitBreaker.state = 'OPEN';
+        aiCircuitBreaker.openedUntil = Date.now() + CIRCUIT_COOLDOWN_MS;
+    }
+};
 
 /**
  * Sends the query + execution plan to an LLM for deep, contextual optimization advice.
  */
-const buildFallbackAnalysis = (rawQuery, explainPlan, ruleSuggestions, reason) => {
+const buildFallbackAnalysis = (rawQuery, explainPlan, ruleSuggestions, reason, metaOverrides = {}) => {
     const tips = [];
     const normalizedSuggestions = Array.isArray(ruleSuggestions) ? ruleSuggestions : [];
     const seenTitles = new Set();
@@ -422,7 +469,12 @@ const buildFallbackAnalysis = (rawQuery, explainPlan, ruleSuggestions, reason) =
         rating,
         summary: `${summaryPrefix} Found ${normalizedSuggestions.length} rule-based optimization signal${normalizedSuggestions.length === 1 ? '' : 's'} for this query.`,
         tips,
-        optimizedQuery: normalizedSuggestions.find(item => item.fix)?.fix || null
+        optimizedQuery: normalizedSuggestions.find(item => item.fix)?.fix || null,
+        aiMeta: {
+            source: 'fallback',
+            circuitState: getCircuitStatus().state,
+            ...metaOverrides,
+        },
     };
 };
 
@@ -431,6 +483,21 @@ exports.aiAnalyze = async (rawQuery, explainPlan, ruleSuggestions, options = {})
         const apiKey = process.env.OPENROUTER_API_KEY;
         if (!apiKey) {
             return buildFallbackAnalysis(rawQuery, explainPlan, ruleSuggestions, 'OpenRouter API key is not configured.');
+        }
+
+        const circuit = getCircuitStatus();
+        if (circuit.state === 'OPEN') {
+            return buildFallbackAnalysis(
+                rawQuery,
+                explainPlan,
+                ruleSuggestions,
+                `AI circuit breaker OPEN (upstream cooldown ${circuit.retryAfterSeconds}s remaining).`,
+                { source: 'circuit-breaker-fallback', circuitState: 'OPEN', retryAfterSeconds: circuit.retryAfterSeconds }
+            );
+        }
+
+        if (circuit.state === 'HALF_OPEN') {
+            aiCircuitBreaker.state = 'HALF_OPEN';
         }
 
         const siteUrl = options.siteUrl || process.env.OPENROUTER_SITE_URL || process.env.APP_URL || 'http://localhost:3000';
@@ -475,6 +542,7 @@ Rule-based issues found: ${Array.isArray(ruleSuggestions) ? ruleSuggestions.map(
 
         let response;
         let lastErrorMessage = '';
+        let modelUsed = null;
 
         for (const model of models) {
             let attempts = 0;
@@ -517,6 +585,7 @@ Rule-based issues found: ${Array.isArray(ruleSuggestions) ? ruleSuggestions.map(
                 clearTimeout(timeoutId);
 
                 if (response.ok) {
+                    modelUsed = model;
                     break;
                 }
 
@@ -543,25 +612,35 @@ Rule-based issues found: ${Array.isArray(ruleSuggestions) ? ruleSuggestions.map(
         }
 
         if (!response?.ok) {
-            return buildFallbackAnalysis(
-                rawQuery,
-                explainPlan,
-                ruleSuggestions,
-                lastErrorMessage || 'The AI provider is temporarily unavailable.'
-            );
+            const msg = lastErrorMessage || 'The AI provider is temporarily unavailable.';
+            recordCircuitFailure(msg);
+            return buildFallbackAnalysis(rawQuery, explainPlan, ruleSuggestions, msg);
         }
 
         const data = await response.json();
         const content = data.choices?.[0]?.message?.content;
 
         if (!content) {
+            recordCircuitFailure('Empty AI provider response');
             return buildFallbackAnalysis(rawQuery, explainPlan, ruleSuggestions, 'The AI provider returned an empty response.');
         }
+
+        const withLiveMeta = (parsed) => {
+            recordCircuitSuccess();
+            return {
+                ...parsed,
+                aiMeta: {
+                    source: 'openrouter',
+                    circuitState: 'CLOSED',
+                    modelUsed,
+                },
+            };
+        };
 
         // Robust JSON extraction
         try {
             // First try direct parse (if AI followed instructions perfectly)
-            return JSON.parse(content.trim());
+            return withLiveMeta(JSON.parse(content.trim()));
         } catch (e) {
             // If that fails, look for the first { and last }
             const start = content.indexOf('{');
@@ -569,20 +648,24 @@ Rule-based issues found: ${Array.isArray(ruleSuggestions) ? ruleSuggestions.map(
             if (start !== -1 && end !== -1) {
                 try {
                     const jsonStr = content.substring(start, end + 1);
-                    return JSON.parse(jsonStr);
+                    return withLiveMeta(JSON.parse(jsonStr));
                 } catch (innerE) {
                     console.error('Failed to parse extracted JSON:', innerE.message, content);
+                    recordCircuitFailure('Malformed JSON from AI provider');
                     return buildFallbackAnalysis(rawQuery, explainPlan, ruleSuggestions, 'The AI provider returned malformed data.');
                 }
             }
+            recordCircuitFailure('Missing JSON block in AI response');
             return buildFallbackAnalysis(rawQuery, explainPlan, ruleSuggestions, 'The AI response did not contain a valid analysis block.');
         }
 
     } catch (err) {
         if (err.name === 'AbortError') {
+            recordCircuitFailure('AI analysis timed out');
             return buildFallbackAnalysis(rawQuery, explainPlan, ruleSuggestions, 'AI analysis timed out.');
         }
         console.error('AI Analysis Exception:', err);
+        recordCircuitFailure(err.message);
         return buildFallbackAnalysis(rawQuery, explainPlan, ruleSuggestions, `Internal engine error: ${err.message}`);
     }
 };

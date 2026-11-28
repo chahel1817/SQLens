@@ -5,11 +5,19 @@ export type Suggestion = {
     fix?: string;
 };
 
+export type AiMeta = {
+    source: 'openrouter' | 'fallback' | 'circuit-breaker-fallback';
+    circuitState: 'CLOSED' | 'OPEN' | 'HALF_OPEN';
+    modelUsed?: string | null;
+    retryAfterSeconds?: number;
+};
+
 export type AiResult = {
     rating?: string;
     summary?: string;
     tips?: { title: string; detail: string; fix?: string }[];
     optimizedQuery?: string | null;
+    aiMeta?: AiMeta;
     error?: string;
 };
 
@@ -107,10 +115,28 @@ export type PoolStats = {
     active: number;
 };
 
+export type StorageQuota = {
+    usedBytes: number;
+    quotaBytes: number;
+    usedMb: number;
+    quotaMb: number;
+    percent: number;
+};
+
+export type CircuitBreakerStatus = {
+    state: 'CLOSED' | 'OPEN' | 'HALF_OPEN';
+    failures: number;
+    failureThreshold: number;
+    retryAfterSeconds: number;
+    lastError: string | null;
+};
+
 export type DbStats = {
     qps: string;
     connections: string;
     poolStats?: PoolStats;
+    storage?: StorageQuota;
+    circuitBreaker?: CircuitBreakerStatus;
     slowQueries: string;
     p95?: string;
     uptime?: string | number;

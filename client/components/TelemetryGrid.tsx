@@ -137,6 +137,30 @@ const TelemetryGrid: React.FC<TelemetryGridProps> = ({
                                         </div>
                                     </div>
                                 </div>
+                                {dbStats?.storage && (
+                                    <div className={styles.historyItem} style={{ borderLeft: `3px solid ${dbStats.storage.percent > 85 ? 'var(--warning)' : 'var(--brand-accent)'}` }}>
+                                        <Activity size={14} color={dbStats.storage.percent > 85 ? 'var(--warning)' : 'var(--brand-accent)'} />
+                                        <div style={{ flex: 1 }}>
+                                            <div style={{ fontWeight: 600 }}>Sandbox Storage Quota</div>
+                                            <div style={{ fontSize: '0.7rem', opacity: 0.7 }}>
+                                                {dbStats.storage.usedMb} MB / {dbStats.storage.quotaMb} MB ({dbStats.storage.percent}%)
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+                                {dbStats?.circuitBreaker && (
+                                    <div className={styles.historyItem} style={{ borderLeft: `3px solid ${dbStats.circuitBreaker.state === 'OPEN' ? 'var(--warning)' : 'var(--success)'}` }}>
+                                        <ZapIcon size={14} color={dbStats.circuitBreaker.state === 'OPEN' ? 'var(--warning)' : 'var(--success)'} />
+                                        <div>
+                                            <div style={{ fontWeight: 600 }}>AI Circuit Breaker</div>
+                                            <div style={{ fontSize: '0.7rem', opacity: 0.7 }}>
+                                                {dbStats.circuitBreaker.state === 'OPEN'
+                                                    ? `OPEN · Fallback active (${dbStats.circuitBreaker.retryAfterSeconds}s cooldown)`
+                                                    : `${dbStats.circuitBreaker.state} · 30/min query limit`}
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                         </div>
                     </div>

@@ -83,8 +83,29 @@ const InsightPanel: React.FC<InsightPanelProps> = ({
 
             {aiResult && !aiResult.error && (
                 <div className={styles.aiCard}>
-                    <div className={styles.aiHeader}>
-                        <Sparkles size={16} /> Analysis Rating: <span>{aiResult.rating || 'Optimized'}</span>
+                    <div className={styles.aiHeader} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                        <div>
+                            <Sparkles size={16} /> Analysis Rating: <span>{aiResult.rating || 'Optimized'}</span>
+                        </div>
+                        {aiResult.aiMeta && (
+                            <span
+                                style={{
+                                    fontSize: '0.7rem',
+                                    fontWeight: 700,
+                                    padding: '3px 8px',
+                                    borderRadius: 999,
+                                    background: aiResult.aiMeta.source === 'openrouter' ? 'rgba(34, 197, 94, 0.12)' : 'rgba(245, 158, 11, 0.14)',
+                                    color: aiResult.aiMeta.source === 'openrouter' ? '#22C55E' : '#F59E0B',
+                                    border: `1px solid ${aiResult.aiMeta.source === 'openrouter' ? 'rgba(34, 197, 94, 0.3)' : 'rgba(245, 158, 11, 0.35)'}`
+                                }}
+                            >
+                                {aiResult.aiMeta.source === 'openrouter'
+                                    ? `Live AI (${aiResult.aiMeta.modelUsed || 'OpenRouter'})`
+                                    : aiResult.aiMeta.source === 'circuit-breaker-fallback'
+                                        ? `Circuit Breaker OPEN (${aiResult.aiMeta.retryAfterSeconds ?? 60}s)`
+                                        : 'Rule-Based Fallback'}
+                            </span>
+                        )}
                     </div>
                     {aiResult.summary && <p className={styles.aiSummary}>{aiResult.summary}</p>}
                     {aiResult.tips?.map((tip, i) => (

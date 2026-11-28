@@ -1,6 +1,7 @@
 const db = require('../db/connection');
 const optimizer = require('../services/optimizerService');
 const MySQLTranslator = require('../services/mysqlTranslator');
+const quotaService = require('../services/quotaService');
 
 const STATEMENT_TIMEOUT_MS = 8000;
 
@@ -107,6 +108,16 @@ exports.runQuery = async (req, res) => {
 
         // Enforce execution timeout to prevent long-running queries from starving the shared pool
         await client.query(`SET statement_timeout = ${STATEMENT_TIMEOUT_MS}`);
+
+        // Enforce per-tenant schema storage quota before write/DDL mutations
+        const quotaCheck = await quotaService.enforceTenantQuota(client, safeSchema, query);
+        if (!quotaCheck.allowed) {
+            const { usage } = quotaCheck;
+            return res.status(413).json({
+                error: `Sandbox storage quota exceeded (${usage.usedMb} MB / ${usage.quotaMb} MB). Drop or truncate tables to free space.`,
+                storage: usage,
+            });
+        }
 
         // 3. Meta Commands (USE, etc.)
         if (translated.isMeta) {

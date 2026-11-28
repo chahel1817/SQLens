@@ -2,9 +2,22 @@ const express = require('express');
 const router = express.Router();
 const queryController = require('../controllers/queryController');
 const authMiddleware = require('../middleware/authMiddleware');
+const { createRateLimiter } = require('../middleware/rateLimiter');
 
-// ALL query routes are protected by authMiddleware
-router.post('/run', authMiddleware, queryController.runQuery);
-router.post('/ai-optimize', authMiddleware, queryController.aiOptimize);
+const queryRateLimiter = createRateLimiter({
+    name: 'query execution',
+    capacity: 30,
+    refillPerSecond: 0.5, // 30 queries/min sustained
+});
+
+const aiRateLimiter = createRateLimiter({
+    name: 'AI optimization',
+    capacity: 6,
+    refillPerSecond: 0.1, // 6 requests/min sustained
+});
+
+// ALL query routes are protected by authMiddleware + per-user rate limiters
+router.post('/run', authMiddleware, queryRateLimiter, queryController.runQuery);
+router.post('/ai-optimize', authMiddleware, aiRateLimiter, queryController.aiOptimize);
 
 module.exports = router;

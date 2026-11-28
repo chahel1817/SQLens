@@ -1,4 +1,6 @@
 const db = require('../db/connection');
+const quotaService = require('./quotaService');
+const optimizer = require('./optimizerService');
 
 const getDashboardStats = async (userId) => {
     try {
@@ -43,11 +45,16 @@ const getDashboardStats = async (userId) => {
         const measuredP95 = parseFloat(latencyRows[0]?.p95 || 0);
         const p95 = measuredP95.toFixed(1);
 
+        const storage = await quotaService.getTenantStorageUsage(db, `user_${userId}`);
+        const circuitBreaker = optimizer.getCircuitStatus();
+
         return {
             qps,
             p95: p95 + 'ms',
             connections,
             poolStats,
+            storage,
+            circuitBreaker,
             slowQueries: slowQueries.toString(),
             uptime: uptime.toString()
         };
@@ -58,6 +65,8 @@ const getDashboardStats = async (userId) => {
             p95: '0.0ms',
             connections: String(poolStats.active),
             poolStats,
+            storage: { usedBytes: 0, quotaBytes: quotaService.QUOTA_BYTES, usedMb: 0, quotaMb: 25, percent: 0 },
+            circuitBreaker: optimizer.getCircuitStatus(),
             slowQueries: '0',
             uptime: Math.floor(process.uptime()).toString()
         };
