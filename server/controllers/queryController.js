@@ -269,6 +269,182 @@ exports.runQuery = async (req, res) => {
     }
 };
 
+exports.getSchema = async (req, res) => {
+    let safeSchema;
+    try {
+        safeSchema = assertSafeSchemaName(req.user.schemaName);
+    } catch (err) {
+        return res.status(403).json({ error: err.message });
+    }
+
+    const client = await db.pool.connect();
+    try {
+        const [{ rows: tableRows }, { rows: colRows }, { rows: indexRows }] = await Promise.all([
+            client.query(
+                `SELECT
+                    c.relname AS table_name,
+                    GREATEST(c.reltuples::bigint, 0) AS approx_rows,
+                    pg_total_relation_size(c.oid)::bigint AS total_bytes
+                 FROM pg_class c
+                 JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = $1 AND c.relkind IN ('r', 'p')
+                 ORDER BY c.relname ASC`,
+                [safeSchema]
+            ),
+            client.query(
+                `SELECT
+                    table_name,
+                    column_name,
+                    data_type,
+                    is_nullable,
+                    column_default
+                 FROM information_schema.columns
+                 WHERE table_schema = $1
+                 ORDER BY table_name ASC, ordinal_position ASC`,
+                [safeSchema]
+            ),
+            client.query(
+                `SELECT
+                    tablename AS table_name,
+                    indexname AS index_name,
+                    indexdef AS index_def
+                 FROM pg_indexes
+                 WHERE schemaname = $1
+                 ORDER BY tablename ASC, indexname ASC`,
+                [safeSchema]
+            ),
+        ]);
+
+        const colsByTable = new Map();
+        for (const col of colRows) {
+            if (!colsByTable.has(col.table_name)) colsByTable.set(col.table_name, []);
+            colsByTable.get(col.table_name).push({
+                name: col.column_name,
+                type: col.data_type,
+                nullable: col.is_nullable === 'YES',
+                isPrimary: typeof col.column_default === 'string' && col.column_default.includes('nextval'),
+            });
+        }
+
+        const idxByTable = new Map();
+        for (const idx of indexRows) {
+            if (!idxByTable.has(idx.table_name)) idxByTable.set(idx.table_name, []);
+            idxByTable.get(idx.table_name).push({
+                name: idx.index_name,
+                definition: idx.index_def,
+            });
+        }
+
+        const tables = tableRows.map((t) => ({
+            name: t.table_name,
+            approxRows: Number(t.approx_rows || 0),
+            totalBytes: Number(t.total_bytes || 0),
+            columns: colsByTable.get(t.table_name) || [],
+            indexes: idxByTable.get(t.table_name) || [],
+        }));
+
+        res.json({ schema: safeSchema, tables });
+    } catch (error) {
+        console.error('Schema Introspection Error:', error.message);
+        res.status(500).json({ error: 'Failed to inspect sandbox schema.' });
+    } finally {
+        client.release();
+    }
+};
+
+exports.seedDemo = async (req, res) => {
+    let safeSchema;
+    try {
+        safeSchema = assertSafeSchemaName(req.user.schemaName);
+    } catch (err) {
+        return res.status(403).json({ error: err.message });
+    }
+
+    const client = await db.pool.connect();
+    let inTransaction = false;
+
+    try {
+        const quotaCheck = await quotaService.enforceTenantQuota(client, safeSchema, 'INSERT INTO orders_demo VALUES (1)');
+        if (!quotaCheck.allowed) {
+            const { usage } = quotaCheck;
+            return res.status(413).json({
+                error: `Sandbox storage quota exceeded (${usage.usedMb} MB / ${usage.quotaMb} MB). Drop or truncate tables to free space.`,
+                storage: usage,
+            });
+        }
+
+        await client.query('BEGIN');
+        inTransaction = true;
+        await client.query(`SET LOCAL search_path TO ${safeSchema}`);
+        await client.query(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`);
+
+        await client.query('DROP TABLE IF EXISTS orders_demo CASCADE');
+        await client.query('DROP TABLE IF EXISTS departments CASCADE');
+
+        await client.query(`
+            CREATE TABLE departments (
+                id SERIAL PRIMARY KEY,
+                name VARCHAR(80) NOT NULL,
+                budget INT NOT NULL
+            )
+        `);
+
+        await client.query(`
+            CREATE TABLE orders_demo (
+                id SERIAL PRIMARY KEY,
+                dept_id INT NOT NULL,
+                customer_tier VARCHAR(20) NOT NULL,
+                amount INT NOT NULL,
+                status VARCHAR(20) NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        `);
+
+        await client.query(`
+            INSERT INTO departments (name, budget) VALUES
+                ('Engineering', 450000),
+                ('Marketing', 180000),
+                ('Sales', 320000),
+                ('Operations', 210000),
+                ('Finance', 160000),
+                ('Support', 140000)
+        `);
+
+        // Seed 3,000 rows without secondary indexes or manual ANALYZE so Seq Scan & >10x skew missions trigger live
+        await client.query(`
+            INSERT INTO orders_demo (dept_id, customer_tier, amount, status)
+            SELECT
+                (g % 6) + 1,
+                CASE WHEN g % 10 = 0 THEN 'enterprise' WHEN g % 3 = 0 THEN 'pro' ELSE 'starter' END,
+                ((g * 37) % 10000) + 100,
+                CASE WHEN g % 4 = 0 THEN 'refunded' ELSE 'paid' END
+            FROM generate_series(1, 3000) AS g
+        `);
+
+        await client.query('COMMIT');
+        inTransaction = false;
+
+        res.json({
+            message: 'Demo playground seeded with departments (6 rows) and orders_demo (3,000 rows).',
+            tables: ['departments', 'orders_demo'],
+            rowCount: 3006,
+        });
+    } catch (error) {
+        if (inTransaction) {
+            try { await client.query('ROLLBACK'); } catch (_) { }
+        }
+        console.error('Seed Demo Error:', error.message);
+        res.status(500).json({ error: 'Failed to seed demo dataset.' });
+    } finally {
+        if (inTransaction) {
+            try { await client.query('ROLLBACK'); } catch (_) { }
+        }
+        try { await client.query('RESET search_path'); } catch (_) { }
+        try { await client.query('RESET statement_timeout'); } catch (_) { }
+        client.release();
+    }
+};
+
 exports.aiOptimize = async (req, res) => {
     const { query, explainPlan, suggestions } = req.body;
 

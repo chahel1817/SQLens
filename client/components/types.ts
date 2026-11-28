@@ -167,3 +167,37 @@ export type UserLog = {
     detail: string;
     status: 'SUCCESS' | 'WARNING' | 'SLOW' | 'FAILED';
 };
+
+export type SchemaColumn = {
+    name: string;
+    type: string;
+    nullable: boolean;
+    isPrimary: boolean;
+};
+
+export type SchemaIndex = {
+    name: string;
+    definition: string;
+};
+
+export type SchemaTable = {
+    name: string;
+    approxRows: number;
+    totalBytes: number;
+    columns: SchemaColumn[];
+    indexes: SchemaIndex[];
+};
+
+export type SchemaOverview = {
+    schema: string;
+    tables: SchemaTable[];
+};
+
+export type SpeedupComparison = {
+    factor: number;
+    prevMs: number;
+    currMs: number;
+    prevBlocks: number;
+    currBlocks: number;
+    scanImproved: boolean;
+};

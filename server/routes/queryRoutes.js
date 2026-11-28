@@ -17,6 +17,8 @@ const aiRateLimiter = createRateLimiter({
 });
 
 // ALL query routes are protected by authMiddleware + per-user rate limiters
+router.get('/schema', authMiddleware, queryController.getSchema);
+router.post('/seed-demo', authMiddleware, queryRateLimiter, queryController.seedDemo);
 router.post('/run', authMiddleware, queryRateLimiter, queryController.runQuery);
 router.post('/ai-optimize', authMiddleware, aiRateLimiter, queryController.aiOptimize);
 

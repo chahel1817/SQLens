@@ -20,7 +20,8 @@ import Workbench from './Workbench';
 import TelemetryGrid from './TelemetryGrid';
 import InsightPanel from './InsightPanel';
 import QueryHistory from './QueryHistory';
-import { QueryResult, DbStats, SlowQuery, AnalyticsData, UserLog, AiResult } from './types';
+import { OptimizationMission } from './MissionsBar';
+import { QueryResult, DbStats, SlowQuery, AnalyticsData, UserLog, AiResult, SchemaOverview, SpeedupComparison } from './types';
 
 const TEMPLATES = [
   { label: 'Show Tables', query: 'SHOW TABLES;', icon: '📋' },
@@ -125,9 +126,16 @@ export default function DashboardPage() {
   const [userLogs, setUserLogs] = useState<UserLog[]>([]);
   const [isStatsLoading, setIsStatsLoading] = useState(true);
   const [pingMs, setPingMs] = useState<number>(12);
+  const [schemaOverview, setSchemaOverview] = useState<SchemaOverview | null>(null);
+  const [isSchemaLoading, setIsSchemaLoading] = useState(false);
+  const [isSeeding, setIsSeeding] = useState(false);
+  const [completedMissions, setCompletedMissions] = useState<string[]>([]);
+  const [speedup, setSpeedup] = useState<SpeedupComparison | null>(null);
+  const [missionToast, setMissionToast] = useState<string | null>(null);
 
   const editorRef = useRef<MonacoEditor | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
+  const lastBenchRef = useRef<{ execMs: number; totalBlocks: number; seqScanCount: number } | null>(null);
   const router = useRouter();
 
   // Load persistent state from storage after mounting
@@ -151,6 +159,25 @@ export default function DashboardPage() {
 
     const savedTheme = localStorage.getItem('sqlens_theme');
     if (savedTheme) setTheme(savedTheme);
+
+    const savedMissions = localStorage.getItem('sqlens_missions_done');
+    if (savedMissions) setCompletedMissions(parseStoredJson<string[]>(savedMissions, []));
+  }, []);
+
+  const fetchSchema = useCallback(async (activeToken: string) => {
+    setIsSchemaLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/api/query/schema`, {
+        headers: { Authorization: `Bearer ${activeToken}` },
+      });
+      if (res.ok) {
+        setSchemaOverview(await res.json());
+      }
+    } catch (err) {
+      console.error('Schema fetch fail:', err);
+    } finally {
+      setIsSchemaLoading(false);
+    }
   }, []);
   const fetchStats = useCallback(async (activeToken: string) => {
     try {
@@ -193,6 +220,7 @@ export default function DashboardPage() {
     setClientTokenCookie(savedToken);
     const statsTimeout = window.setTimeout(() => {
       void fetchStats(savedToken);
+      void fetchSchema(savedToken);
     }, 0);
 
     const evtSource = new EventSource(`${API_URL}/api/stats/stream?token=${savedToken}`);
@@ -227,7 +255,7 @@ export default function DashboardPage() {
       evtSource.close();
       clearInterval(pingInterval);
     };
-  }, [fetchStats, router]);
+  }, [fetchStats, fetchSchema, router]);
 
   const changeTheme = (newTheme: string) => {
     setTheme(newTheme);
@@ -265,6 +293,72 @@ export default function DashboardPage() {
       setResult(data);
       sessionStorage.setItem('sqlens_result', JSON.stringify(data));
 
+      // Evaluate Before/After Speedup & Optimization Missions
+      const currMs = data.metrics?.executionTimeMs ?? parseFloat(String(data.executionTime || '0')) * 1000;
+      const currBlocks = (data.metrics?.sharedHitBlocks || 0) + (data.metrics?.sharedReadBlocks || 0);
+      const currSeqScans = data.metrics?.seqScanCount ?? 0;
+
+      if (data.explainPlan && currMs > 0) {
+        const prev = lastBenchRef.current;
+        if (prev && prev.execMs > 0) {
+          const factor = Math.round((prev.execMs / currMs) * 10) / 10;
+          const scanImproved = prev.seqScanCount > 0 && currSeqScans === 0;
+          if (factor >= 1.2 || scanImproved) {
+            setSpeedup({
+              factor,
+              prevMs: prev.execMs,
+              currMs,
+              prevBlocks: prev.totalBlocks,
+              currBlocks,
+              scanImproved,
+            });
+          } else {
+            setSpeedup(null);
+          }
+        }
+        lastBenchRef.current = { execMs: currMs, totalBlocks: currBlocks, seqScanCount: currSeqScans };
+      } else {
+        setSpeedup(null);
+      }
+
+      const newlySolved: string[] = [];
+      if (/orders_demo/i.test(finalQuery) && data.metrics?.usedIndex && currSeqScans === 0) {
+        newlySolved.push('seq-scan-join');
+      }
+      if (
+        (/^\s*ANALYZE\s+(?:TABLE\s+)?orders_demo\b/i.test(finalQuery) ||
+          (/orders_demo/i.test(finalQuery) &&
+            data.metrics?.planningTimeMs !== null &&
+            (data.metrics?.misestimations?.length ?? 0) === 0))
+      ) {
+        newlySolved.push('cure-skew');
+      }
+      if (
+        /orders_demo/i.test(finalQuery) &&
+        /\bWHERE\b[\s\S]*\bid\s*[><]/i.test(finalQuery) &&
+        !/\bOFFSET\b/i.test(finalQuery) &&
+        !/LIMIT\s+\d+\s*,/i.test(finalQuery) &&
+        data.metrics?.usedIndex
+      ) {
+        newlySolved.push('keyset-pagination');
+      }
+
+      if (newlySolved.length > 0) {
+        setCompletedMissions((prev) => {
+          const added = newlySolved.filter((id) => !prev.includes(id));
+          if (added.length === 0) return prev;
+          const updated = [...prev, ...added];
+          localStorage.setItem('sqlens_missions_done', JSON.stringify(updated));
+          setMissionToast(`Mission Complete! Solved ${updated.length}/3 SQL optimization challenges.`);
+          window.setTimeout(() => setMissionToast(null), 5000);
+          return updated;
+        });
+      }
+
+      if (/^\s*(CREATE|DROP|ALTER|INSERT|ANALYZE)\b/i.test(finalQuery)) {
+        void fetchSchema(token);
+      }
+
       setHistory(prev => {
         const newHistory = [finalQuery, ...prev.filter(q => q !== finalQuery)].slice(0, 10);
         sessionStorage.setItem('sqlens_history', JSON.stringify(newHistory));
@@ -273,11 +367,12 @@ export default function DashboardPage() {
     } catch (err: unknown) {
       setError(getErrorMessage(err));
       setResult(null);
+      setSpeedup(null);
       sessionStorage.removeItem('sqlens_result');
     } finally {
       setIsExecuting(false);
     }
-  }, [query, token, isExecuting, router]);
+  }, [query, token, isExecuting, router, fetchSchema]);
 
   const handleLogout = () => {
     clearClientSession();
@@ -300,6 +395,33 @@ export default function DashboardPage() {
   const loadTemplate = (sql: string) => {
     editorRef.current?.setValue(sql);
     setQuery(sql);
+  };
+
+  const handleSeedDemo = async () => {
+    if (!token || isSeeding) return;
+    setIsSeeding(true);
+    setError(null);
+    try {
+      const res = await fetch(`${API_URL}/api/query/seed-demo`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to seed demo dataset');
+      await fetchSchema(token);
+      void fetchStats(token);
+      setMissionToast('Demo Playground ready: departments (6) & orders_demo (3,000 rows) created!');
+      window.setTimeout(() => setMissionToast(null), 4500);
+    } catch (err: unknown) {
+      setError(getErrorMessage(err));
+    } finally {
+      setIsSeeding(false);
+    }
+  };
+
+  const handleLoadMission = (mission: OptimizationMission) => {
+    loadTemplate(mission.starterSql);
+    setSpeedup(null);
   };
 
   const handleAiOptimize = async () => {
@@ -372,7 +494,10 @@ export default function DashboardPage() {
 
         if (res.ok) {
           setResult(data);
-          if (token) fetchStats(token);
+          if (token) {
+            void fetchStats(token);
+            void fetchSchema(token);
+          }
         } else {
           throw new Error(data.error);
         }
@@ -490,6 +615,15 @@ export default function DashboardPage() {
             history={history}
             resultsRef={resultsRef}
             applyFix={applyFix}
+            schemaOverview={schemaOverview}
+            isSchemaLoading={isSchemaLoading}
+            isSeeding={isSeeding}
+            onRefreshSchema={() => { if (token) void fetchSchema(token); }}
+            onSeedDemo={() => { void handleSeedDemo(); }}
+            completedMissions={completedMissions}
+            onLoadMission={handleLoadMission}
+            speedup={speedup}
+            missionToast={missionToast}
             renderSuggestions={() => (
               <InsightPanel
                 suggestions={result?.suggestions || []}

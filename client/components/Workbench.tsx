@@ -13,9 +13,11 @@ import {
     GitBranch
 } from 'lucide-react';
 import styles from '../app/page.module.css';
-import { QueryResult } from './types';
+import { QueryResult, SchemaOverview, SpeedupComparison } from './types';
 import VisualPlan from './VisualPlan';
 import PipelineView from './PipelineView';
+import SchemaExplorer from './SchemaExplorer';
+import MissionsBar, { OptimizationMission } from './MissionsBar';
 
 type MonacoEditorHandle = {
     getValue: () => string;
@@ -49,6 +51,15 @@ interface WorkbenchProps {
     resultsRef: React.RefObject<HTMLDivElement | null>;
     renderSuggestions: () => React.ReactNode;
     applyFix: (fix: string) => void;
+    schemaOverview: SchemaOverview | null;
+    isSchemaLoading: boolean;
+    isSeeding: boolean;
+    onRefreshSchema: () => void;
+    onSeedDemo: () => void;
+    completedMissions: string[];
+    onLoadMission: (mission: OptimizationMission) => void;
+    speedup: SpeedupComparison | null;
+    missionToast: string | null;
 }
 
 const Workbench: React.FC<WorkbenchProps> = ({
@@ -70,7 +81,16 @@ const Workbench: React.FC<WorkbenchProps> = ({
     history,
     resultsRef,
     renderSuggestions,
-    applyFix
+    applyFix,
+    schemaOverview,
+    isSchemaLoading,
+    isSeeding,
+    onRefreshSchema,
+    onSeedDemo,
+    completedMissions,
+    onLoadMission,
+    speedup,
+    missionToast
 }) => {
 
     // Internal handler to sync state before running
@@ -87,10 +107,40 @@ const Workbench: React.FC<WorkbenchProps> = ({
 
     const [showFullHistory, setShowFullHistory] = React.useState(false);
     const displayedHistory = showFullHistory ? history : history.slice(0, 3);
+    const hasDemoTables = Boolean(schemaOverview?.tables?.some((t) => t.name === 'orders_demo'));
 
     return (
         <div className={styles.workspaceLayout}>
             <div className={styles.workspaceLeft}>
+                {/* Section: Optimization Missions */}
+                <MissionsBar
+                    completedIds={completedMissions}
+                    hasDemoTables={hasDemoTables}
+                    isSeeding={isSeeding}
+                    onLoadMission={onLoadMission}
+                    onSeedDemo={onSeedDemo}
+                />
+
+                {missionToast && (
+                    <div
+                        style={{
+                            marginBottom: 14,
+                            padding: '10px 14px',
+                            borderRadius: 12,
+                            background: 'rgba(34, 197, 94, 0.12)',
+                            border: '1px solid rgba(34, 197, 94, 0.45)',
+                            color: '#22C55E',
+                            fontSize: '0.84rem',
+                            fontWeight: 700,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                        }}
+                    >
+                        <ZapIcon size={16} /> {missionToast}
+                    </div>
+                )}
+
                 {/* Section: Templates */}
                 <div className={styles.templates}>
                     <div className={styles.templatesLabel}>
@@ -158,6 +208,36 @@ const Workbench: React.FC<WorkbenchProps> = ({
                         />
                     </div>
                 </div>
+
+                {/* Before vs After Speedup Banner */}
+                {speedup && (
+                    <div
+                        style={{
+                            marginBottom: 14,
+                            padding: '11px 16px',
+                            borderRadius: 12,
+                            background: 'linear-gradient(90deg, rgba(0, 228, 255, 0.12), rgba(34, 197, 94, 0.12))',
+                            border: '1px solid rgba(0, 228, 255, 0.35)',
+                            color: 'var(--text-main)',
+                            fontSize: '0.84rem',
+                            fontWeight: 700,
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            alignItems: 'center',
+                            gap: 10,
+                        }}
+                    >
+                        <ZapIcon size={16} color="#00E4FF" />
+                        <span>
+                            {speedup.factor >= 1.2 ? `${speedup.factor}× faster!` : 'Plan optimized!'}
+                        </span>
+                        <span style={{ opacity: 0.85, fontWeight: 500 }}>
+                            {speedup.prevMs.toFixed(2)}ms → {speedup.currMs.toFixed(2)}ms
+                            {speedup.prevBlocks > 0 && ` · 8KB Pages: ${speedup.prevBlocks} → ${speedup.currBlocks}`}
+                            {speedup.scanImproved && ' · Seq Scan → Index Scan'}
+                        </span>
+                    </div>
+                )}
 
                 {/* Section: Results */}
                 <div className={styles.resultsSection} ref={resultsRef}>
@@ -260,8 +340,16 @@ const Workbench: React.FC<WorkbenchProps> = ({
                 </div>
             </div>
 
-            {/* Sidebar: History & Health */}
+            {/* Sidebar: Schema Explorer, History & Health */}
             <div className={styles.workspaceRight}>
+                <SchemaExplorer
+                    schemaOverview={schemaOverview}
+                    isSchemaLoading={isSchemaLoading}
+                    isSeeding={isSeeding}
+                    onRefreshSchema={onRefreshSchema}
+                    onSeedDemo={onSeedDemo}
+                    onSelectQuery={loadTemplate}
+                />
                 <div className={styles.sideCard}>
                     <h4 className={styles.sideTitle}><History size={14} /> Recent Queries</h4>
                     <div className={styles.historyList}>
