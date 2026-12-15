@@ -171,6 +171,8 @@ export default function DashboardPage() {
   const [compareQueryB, setCompareQueryB] = useState(
     'SELECT id, amount, status FROM orders_demo WHERE id > 2500 ORDER BY id ASC LIMIT 20;'
   );
+  const [isAiOptimizingCompare, setIsAiOptimizingCompare] = useState(false);
+  const [compareAiNote, setCompareAiNote] = useState<string | null>(null);
 
   const editorRef = useRef<MonacoEditor | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
@@ -350,6 +352,7 @@ export default function DashboardPage() {
       if (/^\s*(SELECT|WITH)\b/i.test(finalQuery)) {
         setCompareQueryA(finalQuery);
         setCompareQueryB(data.optimizedProposal?.sql || clientRewriteFallback(finalQuery));
+        setCompareAiNote(null);
       }
 
       if (/^\s*(CREATE|DROP|ALTER|INSERT|ANALYZE)\b/i.test(finalQuery)) {
@@ -586,6 +589,34 @@ export default function DashboardPage() {
     }
   };
 
+  const handleAiOptimizeCompare = async (queryA: string) => {
+    if (!queryA.trim() || isAiOptimizingCompare || !token) return;
+    setIsAiOptimizingCompare(true);
+    setCompareAiNote(null);
+    try {
+      const res = await fetch(`${API_URL}/api/query/ai-optimize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          query: queryA,
+          explainPlan: result?.explainPlan || null,
+          suggestions: result?.suggestions || [],
+        }),
+      });
+      const data = await res.json();
+      if (typeof data.optimizedQuery === 'string' && /^\s*(SELECT|WITH)\b/i.test(data.optimizedQuery) && !/column1|<condition>/i.test(data.optimizedQuery)) {
+        setCompareQueryB(data.optimizedQuery);
+        setCompareAiNote(data.summary || 'AI generated an optimized rewrite for Query B.');
+      } else {
+        setCompareAiNote(data.summary || 'AI confirmed this query needs an index rather than a SQL rewrite.');
+      }
+    } catch (err: unknown) {
+      setCompareAiNote(getErrorMessage(err));
+    } finally {
+      setIsAiOptimizingCompare(false);
+    }
+  };
+
   const handleAiOptimize = async () => {
     const finalQuery = editorRef.current?.getValue() || query;
     if (!result || isAiLoading || !finalQuery.trim() || !token) return;
@@ -796,6 +827,9 @@ export default function DashboardPage() {
             onRunBenchmark={(mode) => { void handleRunBenchmark(mode); }}
             onCompareTwo={(qA, qB) => { void handleCompareTwo(qA, qB); }}
             onApplyIndexAndCompare={(idxSql, q) => { void handleApplyIndexAndCompare(idxSql, q); }}
+            onAiOptimizeCompare={(qA) => { void handleAiOptimizeCompare(qA); }}
+            isAiOptimizingCompare={isAiOptimizingCompare}
+            compareAiNote={compareAiNote}
             renderSuggestions={() => (
               <InsightPanel
                 suggestions={result?.suggestions || []}

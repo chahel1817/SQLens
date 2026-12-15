@@ -9,7 +9,9 @@ import {
     HardDrive,
     Clock,
     Loader2,
-    TrendingUp
+    TrendingUp,
+    Sparkles,
+    Info
 } from 'lucide-react';
 import styles from '../app/page.module.css';
 import { BenchmarkHistoryRow, BenchmarkResult } from './types';
@@ -25,9 +27,12 @@ interface BenchmarkComparisonProps {
     benchmark: BenchmarkResult | null;
     benchmarkHistory: BenchmarkHistoryRow[];
     isBenchmarking: boolean;
+    isAiOptimizingCompare: boolean;
+    compareAiNote: string | null;
     onCompareTwo: (queryA: string, queryB: string) => void;
     onRunBenchmark: (mode: 'baseline' | 'compare') => void;
     onApplyIndexAndCompare: (indexSql: string, queryToCompare: string) => void;
+    onAiOptimizeCompare: (queryA: string) => void;
     onInspectPlans?: () => void;
 }
 
@@ -81,9 +86,12 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
     benchmark,
     benchmarkHistory,
     isBenchmarking,
+    isAiOptimizingCompare,
+    compareAiNote,
     onCompareTwo,
     onRunBenchmark,
     onApplyIndexAndCompare,
+    onAiOptimizeCompare,
     onInspectPlans,
 }) => {
     const [compareMode, setCompareMode] = useState<'two-queries' | 'index-change'>('two-queries');
@@ -91,6 +99,7 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
     const before = benchmark?.before || null;
     const after = benchmark?.after || null;
     const comparison = benchmark?.comparison || null;
+    const isSameSql = queryA.trim().replace(/\s+/g, ' ') === queryB.trim().replace(/\s+/g, ' ');
 
     const isFaster = comparison ? comparison.improvementPct > 0 : false;
     const improvementLabel = comparison
@@ -199,6 +208,15 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
                                 <div style={{ display: 'flex', gap: 10 }}>
                                     <button
                                         type="button"
+                                        onClick={() => onAiOptimizeCompare(queryA)}
+                                        disabled={isAiOptimizingCompare || !queryA.trim()}
+                                        style={{ background: 'none', border: 'none', color: '#60A5FA', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                                    >
+                                        <Sparkles size={11} />
+                                        {isAiOptimizingCompare ? 'Rewriting...' : 'AI Rewrite'}
+                                    </button>
+                                    <button
+                                        type="button"
                                         onClick={() => setQueryB(queryA)}
                                         style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', fontSize: '0.7rem', cursor: 'pointer', textDecoration: 'underline' }}
                                     >
@@ -222,6 +240,38 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
                             />
                         </div>
                     </div>
+
+                    {isSameSql && (
+                        <div
+                            style={{
+                                marginTop: 10,
+                                padding: '8px 12px',
+                                borderRadius: 8,
+                                background: 'rgba(37, 99, 235, 0.1)',
+                                border: '1px solid rgba(59, 130, 246, 0.35)',
+                                fontSize: '0.74rem',
+                                color: '#93C5FD',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                flexWrap: 'wrap',
+                                gap: 8,
+                            }}
+                        >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                <Info size={14} />
+                                {recommendedIndex
+                                    ? 'SQL syntax is already clean — this query is optimized by adding the recommended Index instead of rewriting SQL.'
+                                    : 'Query A and B are identical. Your query is already well-structured (explicit columns + LIMIT). Edit Query B, try AI Rewrite, or pick an Example above.'}
+                            </span>
+                        </div>
+                    )}
+
+                    {compareAiNote && (
+                        <div style={{ marginTop: 8, fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
+                            <strong>AI Note:</strong> {compareAiNote}
+                        </div>
+                    )}
 
                     <div style={{ marginTop: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                         <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', maxWidth: 480 }}>

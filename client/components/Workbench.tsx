@@ -68,6 +68,9 @@ interface WorkbenchProps {
     onRunBenchmark: (mode: 'baseline' | 'compare' | 'auto') => void;
     onCompareTwo: (queryA: string, queryB: string) => void;
     onApplyIndexAndCompare: (indexSql: string, queryToCompare: string) => void;
+    onAiOptimizeCompare: (queryA: string) => void;
+    isAiOptimizingCompare: boolean;
+    compareAiNote: string | null;
 }
 
 const Workbench: React.FC<WorkbenchProps> = ({
@@ -105,7 +108,10 @@ const Workbench: React.FC<WorkbenchProps> = ({
     setCompareQueryB,
     onRunBenchmark,
     onCompareTwo,
-    onApplyIndexAndCompare
+    onApplyIndexAndCompare,
+    onAiOptimizeCompare,
+    isAiOptimizingCompare,
+    compareAiNote
 }) => {
     const handleRunClick = useCallback(async () => {
         const finalQuery = editorRef.current ? editorRef.current.getValue() : query;
@@ -224,7 +230,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                 onClick={() => setActiveResultTab('benchmark')}
                             >
                                 <Gauge size={14} /> Compare
-                                {activeBenchmark?.comparison && (
+                                {activeBenchmark?.comparison && (activeBenchmark.mode === 'compare' || Math.abs(activeBenchmark.comparison.improvementPct) >= 5) && (
                                     <span className={styles.tabBadge} style={{ background: 'rgba(34, 197, 94, 0.18)', color: '#22C55E' }}>
                                         {Math.round(activeBenchmark.comparison.improvementPct)}%
                                     </span>
@@ -324,6 +330,9 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                     onCompareTwo={onCompareTwo}
                                     onRunBenchmark={(mode) => onRunBenchmark(mode)}
                                     onApplyIndexAndCompare={onApplyIndexAndCompare}
+                                    onAiOptimizeCompare={onAiOptimizeCompare}
+                                    isAiOptimizingCompare={isAiOptimizingCompare}
+                                    compareAiNote={compareAiNote}
                                     onInspectPlans={() => setActiveResultTab('plan')}
                                 />
                             </>

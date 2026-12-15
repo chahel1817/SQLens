@@ -465,10 +465,36 @@ exports.buildOptimizedProposal = (rawQuery, explainPlan, suggestions = [], colum
         reasons.push(`Rewrote IN (SELECT ...) subquery as semi-join EXISTS`);
     }
 
+    // 3b. Rewrite WHERE col NOT IN (SELECT subcol FROM subtable ...) -> WHERE NOT EXISTS (...)
+    const notInSubqueryMatch = optimizedSql.match(
+        /\bWHERE\s+([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?)\s+NOT\s+IN\s*\(\s*SELECT\s+([a-z_][a-z0-9_]*)\s+FROM\s+([a-z_][a-z0-9_]*)(?:\s+WHERE\s+([^)]+))?\s*\)/i
+    );
+    if (notInSubqueryMatch) {
+        const [fullMatch, outerCol, innerCol, innerTable, innerWhere] = notInSubqueryMatch;
+        const fromMatch = optimizedSql.match(/\bFROM\s+[`"]?([a-z_][a-z0-9_]*)[`"]?(?:\s+(?:AS\s+)?([a-z_][a-z0-9_]*))?/i);
+        const outerAlias = fromMatch?.[2] && !/^(WHERE|JOIN|INNER|LEFT|RIGHT|ORDER|GROUP|LIMIT)$/i.test(fromMatch[2])
+            ? fromMatch[2]
+            : fromMatch?.[1];
+        const qualifiedOuter = outerCol.includes('.') || !outerAlias ? outerCol : `${outerAlias}.${outerCol}`;
+        const extraCond = innerWhere ? ` AND (${innerWhere.trim()})` : '';
+        const existsClause = `WHERE NOT EXISTS (SELECT 1 FROM ${innerTable} _sub WHERE _sub.${innerCol} = ${qualifiedOuter}${extraCond})`;
+        optimizedSql = optimizedSql.replace(fullMatch, existsClause);
+        reasons.push('Rewrote NOT IN (SELECT ...) as null-safe NOT EXISTS anti-join');
+    }
+
     // 4. Leading wildcard LIKE '%term%' -> trailing prefix LIKE 'term%'
     if (/LIKE\s+['"]%[^'"]+['"]/i.test(optimizedSql)) {
         optimizedSql = optimizedSql.replace(/LIKE\s+(['"])%([^'"]+)\1/gi, 'LIKE $1$2$1');
         reasons.push('Removed leading % wildcard so prefix/B-Tree indexes can be used');
+    }
+
+    // 4b. Non-SARGable YEAR(col) = YYYY -> SARGable date range
+    const yearMatch = optimizedSql.match(/\bYEAR\s*\(\s*([a-z_][a-z0-9_.]*)\s*\)\s*=\s*(\d{4})\b/i);
+    if (yearMatch) {
+        const [full, col, yr] = yearMatch;
+        const nextYr = Number(yr) + 1;
+        optimizedSql = optimizedSql.replace(full, `${col} >= '${yr}-01-01' AND ${col} < '${nextYr}-01-01'`);
+        reasons.push(`Replaced non-SARGable YEAR(${col}) with an index-friendly date range`);
     }
 
     // 5. = NULL / != NULL -> IS NULL / IS NOT NULL
