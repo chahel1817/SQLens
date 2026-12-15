@@ -94,6 +94,42 @@ function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Unexpected error';
 }
 
+function suggestOptimizedSql(rawQuery: string, suggestions?: { fix?: string }[]): string {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return trimmed;
+
+  // 1. Deep OFFSET -> Keyset cursor pagination when ordered by id
+  const offsetMatch = trimmed.match(/LIMIT\s+(\d+)\s*,\s*(\d+)\s*;?$/i);
+  if (offsetMatch && Number(offsetMatch[1]) > 0 && !/\bWHERE\b/i.test(trimmed)) {
+    const offset = Number(offsetMatch[1]);
+    const limit = Number(offsetMatch[2]);
+    if (/\bORDER\s+BY\s+(?:\w+\.)?id\b/i.test(trimmed)) {
+      return trimmed
+        .replace(/\bORDER\s+BY\b/i, `WHERE id > ${offset} ORDER BY`)
+        .replace(/LIMIT\s+\d+\s*,\s*\d+\s*;?$/i, `LIMIT ${limit};`);
+    }
+  }
+
+  // 2. Leading wildcard LIKE '%term%' -> trailing wildcard LIKE 'term%' (SARGable)
+  if (/LIKE\s+['"]%[^'"]+['"]/i.test(trimmed)) {
+    return trimmed.replace(/LIKE\s+(['"])%([^'"]+)\1/gi, 'LIKE $1$2$1');
+  }
+
+  // 3. = NULL / != NULL -> IS NULL / IS NOT NULL
+  if (/!=\s*NULL|<>\s*NULL/i.test(trimmed)) {
+    return trimmed.replace(/!=\s*NULL|<>\s*NULL/gi, 'IS NOT NULL');
+  }
+  if (/[^!<>]=\s*NULL/i.test(trimmed) && !/IS\s+(?:NOT\s+)?NULL/i.test(trimmed)) {
+    return trimmed.replace(/=\s*NULL/gi, 'IS NULL');
+  }
+
+  // 4. Use non-DDL rule-based rewrite if available
+  const queryFix = suggestions?.find((s) => s.fix && !/^\s*(CREATE|ALTER|DROP|ANALYZE|SET)\b/i.test(s.fix))?.fix;
+  if (queryFix) return queryFix;
+
+  return trimmed;
+}
+
 function setClientTokenCookie(token: string) {
   if (typeof document === 'undefined') {
     return;
@@ -324,6 +360,11 @@ export default function DashboardPage() {
         setActiveBenchmark(null);
       }
 
+      if (/^\s*(SELECT|WITH)\b/i.test(finalQuery)) {
+        setCompareQueryA(finalQuery);
+        setCompareQueryB(suggestOptimizedSql(finalQuery, data.suggestions));
+      }
+
       if (/^\s*(CREATE|DROP|ALTER|INSERT|ANALYZE)\b/i.test(finalQuery)) {
         void fetchSchema(token);
       }
@@ -524,6 +565,9 @@ export default function DashboardPage() {
       }
 
       setAiResult(data);
+      if (typeof data.optimizedQuery === 'string' && /^\s*(SELECT|WITH)\b/i.test(data.optimizedQuery)) {
+        setCompareQueryB(data.optimizedQuery);
+      }
     } catch (err: unknown) {
       setAiResult({ error: getErrorMessage(err) });
     } finally {
