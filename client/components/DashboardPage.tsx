@@ -94,42 +94,6 @@ function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Unexpected error';
 }
 
-function suggestOptimizedSql(rawQuery: string, suggestions?: { fix?: string }[]): string {
-  const trimmed = rawQuery.trim();
-  if (!trimmed) return trimmed;
-
-  // 1. Deep OFFSET -> Keyset cursor pagination when ordered by id
-  const offsetMatch = trimmed.match(/LIMIT\s+(\d+)\s*,\s*(\d+)\s*;?$/i);
-  if (offsetMatch && Number(offsetMatch[1]) > 0 && !/\bWHERE\b/i.test(trimmed)) {
-    const offset = Number(offsetMatch[1]);
-    const limit = Number(offsetMatch[2]);
-    if (/\bORDER\s+BY\s+(?:\w+\.)?id\b/i.test(trimmed)) {
-      return trimmed
-        .replace(/\bORDER\s+BY\b/i, `WHERE id > ${offset} ORDER BY`)
-        .replace(/LIMIT\s+\d+\s*,\s*\d+\s*;?$/i, `LIMIT ${limit};`);
-    }
-  }
-
-  // 2. Leading wildcard LIKE '%term%' -> trailing wildcard LIKE 'term%' (SARGable)
-  if (/LIKE\s+['"]%[^'"]+['"]/i.test(trimmed)) {
-    return trimmed.replace(/LIKE\s+(['"])%([^'"]+)\1/gi, 'LIKE $1$2$1');
-  }
-
-  // 3. = NULL / != NULL -> IS NULL / IS NOT NULL
-  if (/!=\s*NULL|<>\s*NULL/i.test(trimmed)) {
-    return trimmed.replace(/!=\s*NULL|<>\s*NULL/gi, 'IS NOT NULL');
-  }
-  if (/[^!<>]=\s*NULL/i.test(trimmed) && !/IS\s+(?:NOT\s+)?NULL/i.test(trimmed)) {
-    return trimmed.replace(/=\s*NULL/gi, 'IS NULL');
-  }
-
-  // 4. Use non-DDL rule-based rewrite if available
-  const queryFix = suggestions?.find((s) => s.fix && !/^\s*(CREATE|ALTER|DROP|ANALYZE|SET)\b/i.test(s.fix))?.fix;
-  if (queryFix) return queryFix;
-
-  return trimmed;
-}
-
 function setClientTokenCookie(token: string) {
   if (typeof document === 'undefined') {
     return;
@@ -362,7 +326,7 @@ export default function DashboardPage() {
 
       if (/^\s*(SELECT|WITH)\b/i.test(finalQuery)) {
         setCompareQueryA(finalQuery);
-        setCompareQueryB(suggestOptimizedSql(finalQuery, data.suggestions));
+        setCompareQueryB(data.optimizedProposal?.sql || finalQuery);
       }
 
       if (/^\s*(CREATE|DROP|ALTER|INSERT|ANALYZE)\b/i.test(finalQuery)) {
@@ -485,6 +449,64 @@ export default function DashboardPage() {
       if (data.comparison) {
         void fetchBenchmarks(token);
       }
+    } catch (err: unknown) {
+      setError(getErrorMessage(err));
+    } finally {
+      setIsBenchmarking(false);
+    }
+  };
+
+  const handleApplyIndexAndCompare = async (indexSql: string, queryToCompare: string) => {
+    if (!indexSql.trim() || !queryToCompare.trim() || isBenchmarking || !token) return;
+
+    setIsBenchmarking(true);
+    setError(null);
+    setActiveResultTab('benchmark');
+
+    try {
+      // 1. Measure BEFORE baseline
+      const baseRes = await fetch(`${API_URL}/api/query/benchmark`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ query: compareQueryA || queryToCompare, mode: 'baseline', iterations: 3 }),
+      });
+      const baseData = await baseRes.json();
+      if (!baseRes.ok) throw new Error(baseData.error || 'Failed to measure baseline');
+
+      // 2. Create the recommended index
+      const idxRes = await fetch(`${API_URL}/api/query/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ query: indexSql }),
+      });
+      const idxData = await idxRes.json();
+      if (!idxRes.ok) throw new Error(idxData.error || 'Failed to create index');
+
+      // 3. Measure AFTER with the new index
+      const cmpRes = await fetch(`${API_URL}/api/query/benchmark`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          query: queryToCompare,
+          mode: 'compare',
+          iterations: 3,
+          baselineSnapshot: baseData.before,
+        }),
+      });
+      const cmpData = await cmpRes.json();
+      if (!cmpRes.ok) throw new Error(cmpData.error || 'Failed to measure after index');
+
+      setActiveBenchmark({
+        mode: cmpData.mode,
+        id: cmpData.id,
+        fingerprint: cmpData.fingerprint,
+        before: cmpData.before,
+        after: cmpData.after,
+        comparison: cmpData.comparison,
+      });
+
+      void fetchSchema(token);
+      void fetchBenchmarks(token);
     } catch (err: unknown) {
       setError(getErrorMessage(err));
     } finally {
@@ -744,6 +766,7 @@ export default function DashboardPage() {
             setCompareQueryB={setCompareQueryB}
             onRunBenchmark={(mode) => { void handleRunBenchmark(mode); }}
             onCompareTwo={(qA, qB) => { void handleCompareTwo(qA, qB); }}
+            onApplyIndexAndCompare={(idxSql, q) => { void handleApplyIndexAndCompare(idxSql, q); }}
             renderSuggestions={() => (
               <InsightPanel
                 suggestions={result?.suggestions || []}

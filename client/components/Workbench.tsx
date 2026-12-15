@@ -67,6 +67,7 @@ interface WorkbenchProps {
     setCompareQueryB: (val: string) => void;
     onRunBenchmark: (mode: 'baseline' | 'compare' | 'auto') => void;
     onCompareTwo: (queryA: string, queryB: string) => void;
+    onApplyIndexAndCompare: (indexSql: string, queryToCompare: string) => void;
 }
 
 const Workbench: React.FC<WorkbenchProps> = ({
@@ -103,7 +104,8 @@ const Workbench: React.FC<WorkbenchProps> = ({
     compareQueryB,
     setCompareQueryB,
     onRunBenchmark,
-    onCompareTwo
+    onCompareTwo,
+    onApplyIndexAndCompare
 }) => {
     const handleRunClick = useCallback(async () => {
         const finalQuery = editorRef.current ? editorRef.current.getValue() : query;
@@ -314,11 +316,14 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                     setQueryA={setCompareQueryA}
                                     queryB={compareQueryB}
                                     setQueryB={setCompareQueryB}
+                                    recommendedIndex={result?.optimizedProposal?.recommendedIndex || null}
+                                    optimizationReason={result?.optimizedProposal?.reason || null}
                                     benchmark={activeBenchmark}
                                     benchmarkHistory={benchmarkHistory}
                                     isBenchmarking={isBenchmarking}
                                     onCompareTwo={onCompareTwo}
                                     onRunBenchmark={(mode) => onRunBenchmark(mode)}
+                                    onApplyIndexAndCompare={onApplyIndexAndCompare}
                                 />
                             </>
                         )}

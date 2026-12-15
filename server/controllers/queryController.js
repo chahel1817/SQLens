@@ -228,9 +228,33 @@ exports.runQuery = async (req, res) => {
         const totalCost = isReadExplain ? (explainPlan?.[0]?.Plan?.['Total Cost'] ?? null) : null;
 
         let benchmark = null;
+        let optimizedProposal = null;
         if (isReadExplain) {
             try {
-                const beforeBaseline = await benchmarkService.findBaselineForQuery(client, userId, fingerprint);
+                const [{ rows: colRows }, beforeBaseline] = await Promise.all([
+                    client.query(
+                        `SELECT table_name, column_name
+                         FROM information_schema.columns
+                         WHERE table_schema = $1
+                         ORDER BY table_name, ordinal_position`,
+                        [safeSchema]
+                    ),
+                    benchmarkService.findBaselineForQuery(client, userId, fingerprint),
+                ]);
+
+                const columnsByTable = new Map();
+                for (const row of colRows) {
+                    if (!columnsByTable.has(row.table_name)) columnsByTable.set(row.table_name, []);
+                    columnsByTable.get(row.table_name).push(row.column_name);
+                }
+
+                optimizedProposal = optimizer.buildOptimizedProposal(
+                    query,
+                    explainPlan,
+                    allSuggestions,
+                    columnsByTable
+                );
+
                 if (beforeBaseline) {
                     const afterSnapshot = benchmarkService.buildSnapshotFromPlan(executionTime, explainPlan, planMetrics);
                     benchmark = {
@@ -277,6 +301,7 @@ exports.runQuery = async (req, res) => {
             metrics: planMetrics,
             pipeline,
             benchmark,
+            optimizedProposal,
             suggestions: allSuggestions
         });
 

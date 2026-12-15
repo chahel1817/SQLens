@@ -154,6 +154,13 @@ export type BenchmarkHistoryRow = {
     time: string;
 };
 
+export type OptimizedProposal = {
+    sql: string;
+    changedSql: boolean;
+    recommendedIndex: string | null;
+    reason: string;
+};
+
 export type QueryResult = {
     results: Record<string, unknown>[];
     rowCount: number | null;
@@ -162,6 +169,7 @@ export type QueryResult = {
     metrics?: PlanMetrics | null;
     pipeline?: PipelineStageInfo | null;
     benchmark?: BenchmarkResult | null;
+    optimizedProposal?: OptimizedProposal | null;
     suggestions: Suggestion[];
 };
 

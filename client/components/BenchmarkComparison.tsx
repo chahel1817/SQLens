@@ -20,11 +20,14 @@ interface BenchmarkComparisonProps {
     setQueryA: (val: string) => void;
     queryB: string;
     setQueryB: (val: string) => void;
+    recommendedIndex: string | null;
+    optimizationReason: string | null;
     benchmark: BenchmarkResult | null;
     benchmarkHistory: BenchmarkHistoryRow[];
     isBenchmarking: boolean;
     onCompareTwo: (queryA: string, queryB: string) => void;
     onRunBenchmark: (mode: 'baseline' | 'compare') => void;
+    onApplyIndexAndCompare: (indexSql: string, queryToCompare: string) => void;
 }
 
 const COMPARE_PRESETS = [
@@ -72,11 +75,14 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
     setQueryA,
     queryB,
     setQueryB,
+    recommendedIndex,
+    optimizationReason,
     benchmark,
     benchmarkHistory,
     isBenchmarking,
     onCompareTwo,
     onRunBenchmark,
+    onApplyIndexAndCompare,
 }) => {
     const [compareMode, setCompareMode] = useState<'two-queries' | 'index-change'>('two-queries');
 
@@ -216,30 +222,56 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
                     </div>
 
                     <div style={{ marginTop: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                        <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
-                            Runs both queries under identical warm-cache conditions (3x median).
+                        <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', maxWidth: 480 }}>
+                            {optimizationReason || 'Runs both queries under identical warm-cache conditions (3x median).'}
                         </span>
-                        <button
-                            type="button"
-                            onClick={() => onCompareTwo(queryA, queryB)}
-                            disabled={isBenchmarking || !queryA.trim() || !queryB.trim()}
-                            style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 6,
-                                padding: '8px 16px',
-                                borderRadius: 9,
-                                border: '1px solid rgba(0, 228, 255, 0.45)',
-                                background: 'rgba(0, 228, 255, 0.14)',
-                                color: '#00E4FF',
-                                fontSize: '0.78rem',
-                                fontWeight: 800,
-                                cursor: isBenchmarking ? 'wait' : 'pointer',
-                            }}
-                        >
-                            {isBenchmarking ? <Loader2 size={14} className={styles.spin} /> : <Zap size={14} />}
-                            {isBenchmarking ? 'Benchmarking...' : 'Compare A vs B'}
-                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            {recommendedIndex && (
+                                <button
+                                    type="button"
+                                    onClick={() => onApplyIndexAndCompare(recommendedIndex, queryB || queryA)}
+                                    disabled={isBenchmarking}
+                                    title={recommendedIndex}
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                        padding: '8px 14px',
+                                        borderRadius: 9,
+                                        border: '1px solid rgba(34, 197, 94, 0.45)',
+                                        background: 'rgba(34, 197, 94, 0.14)',
+                                        color: '#22C55E',
+                                        fontSize: '0.76rem',
+                                        fontWeight: 800,
+                                        cursor: isBenchmarking ? 'wait' : 'pointer',
+                                    }}
+                                >
+                                    <Zap size={14} />
+                                    Apply Index &amp; Compare
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => onCompareTwo(queryA, queryB)}
+                                disabled={isBenchmarking || !queryA.trim() || !queryB.trim()}
+                                style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                    padding: '8px 16px',
+                                    borderRadius: 9,
+                                    border: '1px solid rgba(0, 228, 255, 0.45)',
+                                    background: 'rgba(0, 228, 255, 0.14)',
+                                    color: '#00E4FF',
+                                    fontSize: '0.78rem',
+                                    fontWeight: 800,
+                                    cursor: isBenchmarking ? 'wait' : 'pointer',
+                                }}
+                            >
+                                {isBenchmarking ? <Loader2 size={14} className={styles.spin} /> : <Zap size={14} />}
+                                {isBenchmarking ? 'Benchmarking...' : 'Compare A vs B'}
+                            </button>
+                        </div>
                     </div>
                 </div>
             ) : (

@@ -355,6 +355,159 @@ exports.extractPlanMetrics = (plan) => {
     };
 };
 
+function extractRealIndexRecommendation(explainPlan, columnsByTable) {
+    if (!Array.isArray(explainPlan) || !explainPlan[0]?.Plan) return null;
+
+    let bestCandidate = null;
+
+    const walk = (node) => {
+        if (!node) return;
+        if (node['Node Type'] === 'Seq Scan' && node['Relation Name']) {
+            const table = String(node['Relation Name']).toLowerCase();
+            const filter = node['Filter'] ? String(node['Filter']) : '';
+            const rows = Number(node['Actual Rows'] ?? node['Plan Rows'] ?? 0);
+            const tableCols = columnsByTable?.get(table) || [];
+
+            if (filter && tableCols.length > 0) {
+                const matchedCols = [];
+                for (const col of tableCols) {
+                    const re = new RegExp(`\\b${col}\\b`, 'i');
+                    if (re.test(filter) && !matchedCols.includes(col)) {
+                        matchedCols.push(col);
+                    }
+                    if (matchedCols.length >= 2) break;
+                }
+
+                if (matchedCols.length > 0) {
+                    const idxName = `idx_${table}_${matchedCols.join('_')}`.slice(0, 55);
+                    bestCandidate = {
+                        table,
+                        columns: matchedCols,
+                        rows,
+                        sql: `CREATE INDEX IF NOT EXISTS ${idxName} ON ${table}(${matchedCols.join(', ')});`,
+                    };
+                }
+            }
+        }
+        if (Array.isArray(node.Plans)) node.Plans.forEach(walk);
+    };
+
+    walk(explainPlan[0].Plan);
+    return bestCandidate;
+}
+
+/**
+ * Generates a runnable, schema-aware optimized SQL rewrite and/or real CREATE INDEX statement
+ * for any dynamic SELECT / WITH query — never emitting placeholder identifiers.
+ */
+exports.buildOptimizedProposal = (rawQuery, explainPlan, suggestions = [], columnsByTable = new Map()) => {
+    const trimmed = String(rawQuery || '').trim();
+    if (!/^\s*(SELECT|WITH)\b/i.test(trimmed)) {
+        return null;
+    }
+
+    let optimizedSql = trimmed;
+    const reasons = [];
+
+    // 1. Replace SELECT * with actual table columns from the tenant's schema (if single primary table)
+    if (/\bSELECT\s+\*/i.test(optimizedSql)) {
+        const fromMatch = optimizedSql.match(/\bFROM\s+[`"]?([a-z_][a-z0-9_]*)[`"]?/i);
+        const tableName = fromMatch?.[1]?.toLowerCase();
+        const cols = tableName ? columnsByTable.get(tableName) : null;
+        if (cols && cols.length > 1) {
+            const picked = cols.slice(0, Math.min(3, cols.length)).join(', ');
+            optimizedSql = optimizedSql.replace(/\bSELECT\s+\*/i, `SELECT ${picked}`);
+            reasons.push(`Replaced SELECT * with explicit columns (${picked})`);
+        }
+    }
+
+    // 2. Rewrite MySQL LIMIT offset, count -> Keyset cursor pagination when id column exists
+    const mysqlOffsetMatch = optimizedSql.match(/\bLIMIT\s+(\d+)\s*,\s*(\d+)\s*;?$/i);
+    if (mysqlOffsetMatch && Number(mysqlOffsetMatch[1]) > 0) {
+        const offset = Number(mysqlOffsetMatch[1]);
+        const limit = Number(mysqlOffsetMatch[2]);
+        const fromMatch = optimizedSql.match(/\bFROM\s+[`"]?([a-z_][a-z0-9_]*)[`"]?/i);
+        const tableName = fromMatch?.[1]?.toLowerCase();
+        const cols = tableName ? columnsByTable.get(tableName) : null;
+        if (!cols || cols.includes('id')) {
+            if (/\bWHERE\b/i.test(optimizedSql)) {
+                optimizedSql = optimizedSql
+                    .replace(/\bWHERE\b/i, `WHERE id > ${offset} AND`)
+                    .replace(/\bLIMIT\s+\d+\s*,\s*\d+\s*;?$/i, `LIMIT ${limit};`);
+            } else if (/\bORDER\s+BY\b/i.test(optimizedSql)) {
+                optimizedSql = optimizedSql
+                    .replace(/\bORDER\s+BY\b/i, `WHERE id > ${offset} ORDER BY`)
+                    .replace(/\bLIMIT\s+\d+\s*,\s*\d+\s*;?$/i, `LIMIT ${limit};`);
+            } else {
+                optimizedSql = optimizedSql.replace(
+                    /\bLIMIT\s+\d+\s*,\s*\d+\s*;?$/i,
+                    `WHERE id > ${offset} ORDER BY id ASC LIMIT ${limit};`
+                );
+            }
+            reasons.push(`Replaced OFFSET ${offset} with keyset cursor (id > ${offset})`);
+        }
+    }
+
+    // 3. Rewrite WHERE col IN (SELECT subcol FROM subtable ...) -> WHERE EXISTS (...)
+    const inSubqueryMatch = optimizedSql.match(
+        /\bWHERE\s+([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?)\s+IN\s*\(\s*SELECT\s+([a-z_][a-z0-9_]*)\s+FROM\s+([a-z_][a-z0-9_]*)(?:\s+WHERE\s+([^)]+))?\s*\)/i
+    );
+    if (inSubqueryMatch) {
+        const [fullMatch, outerCol, innerCol, innerTable, innerWhere] = inSubqueryMatch;
+        const fromMatch = optimizedSql.match(/\bFROM\s+[`"]?([a-z_][a-z0-9_]*)[`"]?(?:\s+(?:AS\s+)?([a-z_][a-z0-9_]*))?/i);
+        const outerAlias = fromMatch?.[2] && !/^(WHERE|JOIN|INNER|LEFT|RIGHT|ORDER|GROUP|LIMIT)$/i.test(fromMatch[2])
+            ? fromMatch[2]
+            : fromMatch?.[1];
+        const qualifiedOuter = outerCol.includes('.') || !outerAlias ? outerCol : `${outerAlias}.${outerCol}`;
+        const extraCond = innerWhere ? ` AND (${innerWhere.trim()})` : '';
+        const existsClause = `WHERE EXISTS (SELECT 1 FROM ${innerTable} _sub WHERE _sub.${innerCol} = ${qualifiedOuter}${extraCond})`;
+        optimizedSql = optimizedSql.replace(fullMatch, existsClause);
+        reasons.push(`Rewrote IN (SELECT ...) subquery as semi-join EXISTS`);
+    }
+
+    // 4. Leading wildcard LIKE '%term%' -> trailing prefix LIKE 'term%'
+    if (/LIKE\s+['"]%[^'"]+['"]/i.test(optimizedSql)) {
+        optimizedSql = optimizedSql.replace(/LIKE\s+(['"])%([^'"]+)\1/gi, 'LIKE $1$2$1');
+        reasons.push('Removed leading % wildcard so prefix/B-Tree indexes can be used');
+    }
+
+    // 5. = NULL / != NULL -> IS NULL / IS NOT NULL
+    if (/!=\s*NULL|<>\s*NULL/i.test(optimizedSql)) {
+        optimizedSql = optimizedSql.replace(/!=\s*NULL|<>\s*NULL/gi, 'IS NOT NULL');
+        reasons.push('Fixed NULL comparison to IS NOT NULL');
+    }
+    if (/[^!<>]=\s*NULL/i.test(optimizedSql) && !/IS\s+(?:NOT\s+)?NULL/i.test(optimizedSql)) {
+        optimizedSql = optimizedSql.replace(/=\s*NULL/gi, 'IS NULL');
+        reasons.push('Fixed NULL comparison to IS NULL');
+    }
+
+    // 6. Add LIMIT 100 if unbounded unaggregated SELECT
+    if (
+        !/\bLIMIT\b/i.test(optimizedSql) &&
+        !/\b(COUNT|SUM|AVG|MIN|MAX)\s*\(/i.test(optimizedSql)
+    ) {
+        optimizedSql = optimizedSql.replace(/;?\s*$/, ' LIMIT 100;');
+        reasons.push('Bounded unbounded result set with LIMIT 100');
+    }
+
+    // Never emit broken placeholder SQL
+    if (/column1|<condition>|<column_name>/i.test(optimizedSql)) {
+        optimizedSql = trimmed;
+    }
+
+    const indexRec = extractRealIndexRecommendation(explainPlan, columnsByTable);
+    if (indexRec) {
+        reasons.push(`Detected Seq Scan on ${indexRec.table} (${indexRec.columns.join(', ')})`);
+    }
+
+    return {
+        sql: optimizedSql,
+        changedSql: optimizedSql !== trimmed,
+        recommendedIndex: indexRec?.sql || null,
+        reason: reasons.length > 0 ? reasons.join(' · ') : 'Query syntax is already clean; test with an index or Deep AI Analysis.',
+    };
+};
+
 
 // ═══════════════════════════════════════════════════════
 //  LAYER 2: AI-POWERED DEEP ANALYSIS (OpenRouter + Circuit Breaker)
