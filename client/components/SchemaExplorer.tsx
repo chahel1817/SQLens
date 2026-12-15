@@ -208,3 +208,4 @@ const SchemaExplorer: React.FC<SchemaExplorerProps> = ({
 };
 
 export default SchemaExplorer;
+
