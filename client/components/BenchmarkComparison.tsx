@@ -57,14 +57,14 @@ const cardStyle: React.CSSProperties = {
 
 const textareaStyle: React.CSSProperties = {
     width: '100%',
-    minHeight: 88,
-    padding: '10px 12px',
-    borderRadius: 9,
+    minHeight: 70,
+    padding: '8px 10px',
+    borderRadius: 8,
     border: '1px solid var(--border)',
     background: 'var(--bg-page)',
     color: 'var(--text-main)',
     fontFamily: "'JetBrains Mono', monospace",
-    fontSize: '0.78rem',
+    fontSize: '0.76rem',
     resize: 'vertical',
     outline: 'none',
 };
@@ -445,7 +445,7 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
                                 </tr>
                             </thead>
                             <tbody>
-                                {benchmarkHistory.map((row) => {
+                                {benchmarkHistory.slice(0, 5).map((row) => {
                                     const pct = Math.round(Number(row.improvement_pct || 0));
                                     return (
                                         <tr key={row.id}>

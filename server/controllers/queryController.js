@@ -3,6 +3,7 @@ const optimizer = require('../services/optimizerService');
 const MySQLTranslator = require('../services/mysqlTranslator');
 const quotaService = require('../services/quotaService');
 const benchmarkService = require('../services/benchmarkService');
+const indexAdvisorService = require('../services/indexAdvisorService');
 
 const STATEMENT_TIMEOUT_MS = 8000;
 
@@ -229,9 +230,10 @@ exports.runQuery = async (req, res) => {
 
         let benchmark = null;
         let optimizedProposal = null;
+        let indexAdvisor = null;
         if (isReadExplain) {
             try {
-                const [{ rows: colRows }, beforeBaseline] = await Promise.all([
+                const [{ rows: colRows }, beforeBaseline, advisorReport] = await Promise.all([
                     client.query(
                         `SELECT table_name, column_name
                          FROM information_schema.columns
@@ -240,6 +242,7 @@ exports.runQuery = async (req, res) => {
                         [safeSchema]
                     ),
                     benchmarkService.findBaselineForQuery(client, userId, fingerprint),
+                    indexAdvisorService.generateIndexAdvisorReport(client, safeSchema, query, explainPlan, userId),
                 ]);
 
                 const columnsByTable = new Map();
@@ -254,6 +257,10 @@ exports.runQuery = async (req, res) => {
                     allSuggestions,
                     columnsByTable
                 );
+                if (advisorReport?.recommendations?.length > 0 && optimizedProposal && !optimizedProposal.recommendedIndex) {
+                    optimizedProposal.recommendedIndex = advisorReport.recommendations[0].createSql;
+                }
+                indexAdvisor = advisorReport;
 
                 if (beforeBaseline) {
                     const afterSnapshot = benchmarkService.buildSnapshotFromPlan(executionTime, explainPlan, planMetrics);
@@ -302,6 +309,7 @@ exports.runQuery = async (req, res) => {
             pipeline,
             benchmark,
             optimizedProposal,
+            indexAdvisor,
             suggestions: allSuggestions
         });
 

@@ -1691,40 +1691,25 @@
 }
 
 .aiBtn {
-  background: linear-gradient(135deg, #6A11CB, #FF3D77, #FF7A18);
-  background-size: 200% 200%;
-  animation: aiGlow 3s ease-in-out infinite;
+  background: #2563EB;
   color: white;
-  border: none;
-  padding: 12px 28px;
-  border-radius: 12px;
+  border: 1px solid rgba(59, 130, 246, 0.5);
+  padding: 11px 24px;
+  border-radius: 10px;
   font-weight: 700;
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   cursor: pointer;
-  box-shadow: 0 6px 20px rgba(106, 17, 203, 0.3);
-  transition: all 0.2s;
-}
-
-@keyframes aiGlow {
-  0% {
-    background-position: 0% 50%;
-  }
-
-  50% {
-    background-position: 100% 50%;
-  }
-
-  100% {
-    background-position: 0% 50%;
-  }
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.28);
+  transition: all 0.2s ease;
 }
 
 .aiBtn:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 30px rgba(106, 17, 203, 0.4);
+  background: #1D4ED8;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.4);
 }
 
 .aiBtn:disabled {

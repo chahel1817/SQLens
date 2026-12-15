@@ -793,6 +793,7 @@ export default function DashboardPage() {
             renderSuggestions={() => (
               <InsightPanel
                 suggestions={result?.suggestions || []}
+                indexAdvisor={result?.indexAdvisor || null}
                 isAiLoading={isAiLoading}
                 handleAiOptimize={handleAiOptimize}
                 aiResult={aiResult}

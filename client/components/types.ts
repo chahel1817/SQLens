@@ -161,6 +161,44 @@ export type OptimizedProposal = {
     reason: string;
 };
 
+export type IndexRecommendation = {
+    table: string;
+    indexName: string;
+    createSql: string;
+    reason: string;
+    conditionsHelped: string;
+    expectedImpact: string;
+    uncertainty: string;
+    estimatedOverhead: string;
+    similarIndex: string;
+};
+
+export type RedundantIndexWarning = {
+    table: string;
+    indexName: string;
+    coveredBy: string;
+    kind: string;
+    detail: string;
+    sizePretty: string;
+    dropSql: string;
+};
+
+export type UnusedIndexWarning = {
+    table: string;
+    indexName: string;
+    columns: string;
+    idxScan: number;
+    sizePretty: string;
+    detail: string;
+    dropSql: string;
+};
+
+export type IndexAdvisorReport = {
+    recommendations: IndexRecommendation[];
+    redundantIndexes: RedundantIndexWarning[];
+    unusedIndexes: UnusedIndexWarning[];
+};
+
 export type QueryResult = {
     results: Record<string, unknown>[];
     rowCount: number | null;
@@ -170,6 +208,7 @@ export type QueryResult = {
     pipeline?: PipelineStageInfo | null;
     benchmark?: BenchmarkResult | null;
     optimizedProposal?: OptimizedProposal | null;
+    indexAdvisor?: IndexAdvisorReport | null;
     suggestions: Suggestion[];
 };
 
