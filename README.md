@@ -1,6 +1,6 @@
 # SQLens — Multi-Tenant SQL Performance Analyzer
 
-**SQLens** is a full-stack SQL workbench, query execution analyzer, and real-time telemetry platform built with **Next.js 16**, **Express 5**, and **PostgreSQL**. Every user receives an isolated PostgreSQL schema sandbox (`user_<id>`), writes MySQL-dialect queries that are AST-parsed and compiled to PostgreSQL, and inspects real `EXPLAIN (FORMAT JSON, ANALYZE, BUFFERS)` execution internals, buffer pool cache hits, and optimization recommendations.
+**SQLens** is a full-stack SQL workbench, query execution analyzer, and real-time telemetry platform built with **Next.js 16**, **Express 5**, and **PostgreSQL**. Every user receives an isolated PostgreSQL schema sandbox (`user_<id>`), writes MySQL-dialect queries that are AST-parsed and compiled to PostgreSQL, and inspects real `EXPLAIN (FORMAT JSON, ANALYZE, BUFFERS)` execution internals, buffer pool cache hits, side-by-side plan comparisons, and schema-validated index recommendations.
 
 ---
 
@@ -10,10 +10,10 @@
 flowchart LR
     Client["Client (Next.js 16 + Monaco)"] -->|JWT + REST / SSE| API["Express 5 API (server.js)"]
     API -->|Rate Limiter + Auth| Guard["pg.Pool & Isolation Guard"]
-    API -->|Circuit Breaker| AI["OpenRouter LLM + Rule Fallback"]
+    API -->|Circuit Breaker| AI["OpenRouter LLM + Rule & Index Advisor"]
     Guard -->|IPv4 Session Pooler| PG["PostgreSQL"]
     PG --> Schemas["Tenant Schemas (user_1, user_2, ...)"]
-    PG --> History["public.users & public.query_history"]
+    PG --> History["public.users, query_history & query_benchmarks"]
 ```
 
 ---
@@ -40,32 +40,40 @@ flowchart LR
   * Mutation queries (`INSERT`, `UPDATE`, `DELETE`) run non-`ANALYZE` `EXPLAIN (FORMAT JSON)` so writes never execute twice.
   * Detects **Join Algorithms** (`Nested Loop`, `Hash Join`, `Merge Join`), **Scan Methods**, and **`>10×` Row Cardinality Misestimations** (`Plan Rows` vs `Actual Rows`) with one-click `ANALYZE <table>;` actions.
 * **Visualizers ([`PipelineView.tsx`](client/components/PipelineView.tsx), [`VisualPlan.tsx`](client/components/VisualPlan.tsx)):**
-  * **Pipeline Tab:** Displays the 4 stages (`Parser` → `Translator` → `Planner & Optimizer` → `Executor & Buffers`), side-by-side MySQL vs. compiled PostgreSQL SQL, transform tags, and collapsible JSON AST viewer.
-  * **Execution Plan Tab:** Interactive tree with cost bars, join strategy badges, per-node 8KB page hit/read stats, row-skew alerts, and a **Fullscreen Maximizer** (`55%`–`125%` zoom, `Fit`, `Esc` to exit).
+  * **Pipeline Tab:** Displays the 4 stages (`Parser` → `Translator` → `Planner & Optimizer` → `Executor & Buffers`), operator/transform pills, compiled PostgreSQL SQL, and a collapsible AST JSON viewer.
+  * **Execution Plan Tab:** Interactive tree with cost bars, Est vs. Actual rows, join strategy badges, per-node 8KB page hit/read stats, row-skew alerts, a **Fullscreen Maximizer** (`55%`–`125%` zoom, `Fit`, `Esc` to exit), and a **`Compare Old vs New`** side-by-side plan tree mode.
 
-### 3. Hybrid Two-Layer Optimization Engine & AI Circuit Breaker
-* **Layer 1 — Instant Rule Engine ([`optimizerService.js`](server/services/optimizerService.js)):**
-  * **SQL anti-patterns:** `SELECT *`, `DELETE`/`UPDATE` without `WHERE`, leading-wildcard `LIKE '%...'`, `SELECT` or `ORDER BY` without `LIMIT`, `WHERE ... IN (SELECT ...)`, non-batched `INSERT`s, `CREATE TABLE` without `PRIMARY KEY`, `SELECT DISTINCT`, `= NULL` / `!= NULL`, and functions on `WHERE` columns.
-  * **Plan rules:** `Seq Scan` (`>50` rows or filtered), high-cost nodes (`>500`), in-memory `Sort` (`>100` rows), costly `Nested Loop` / `Hash Join`, and `>10×` cardinality misestimations.
-* **Layer 2 — OpenRouter LLM + 3-State Circuit Breaker ([`optimizerService.js`](server/services/optimizerService.js), [`InsightPanel.tsx`](client/components/InsightPanel.tsx)):**
+### 3. Buffer-Cache-Aware Benchmarking & Before/After Comparison
+* **Comparable Warm-Cache Orchestration ([`benchmarkService.js`](server/services/benchmarkService.js), [`queryController.js`](server/controllers/queryController.js)):**
+  * Executes **1 warm-up pass + 3 measured `EXPLAIN (FORMAT JSON, ANALYZE, BUFFERS)` passes** inside a `READ ONLY` transaction (`SET LOCAL search_path`, `8s` `statement_timeout`) and reports median execution time, planning time, cost, primary scan type, and 8KB buffer hits/reads.
+  * Persists query fingerprints in `public.query_history` and benchmark comparisons in `public.query_benchmarks`.
+* **Side-by-Side Comparison UI ([`BenchmarkComparison.tsx`](client/components/BenchmarkComparison.tsx)):**
+  * **Compare Two Queries (A vs B):** Auto-populates **Query A** from your executed query and generates a schema-aware runnable rewrite for **Query B** (`SELECT *` → real columns, `LIMIT offset, count` → keyset cursor, `IN`/`NOT IN (SELECT ...)` → `EXISTS`/`NOT EXISTS`, `LIKE '%...'` → prefix `LIKE`, `YEAR(col)` → date range), with inline **AI Rewrite** and **Apply Index & Compare**.
+  * **Before & After Index:** Measure a query before creating an index, apply `CREATE INDEX`, and re-measure under matching warm-cache conditions, with one-click navigation to **Side-by-Side Execution Plans**.
+
+### 4. Plan- & Schema-Validated Index Advisor & Hybrid Optimization
+* **Layer 1 — Rule Engine & Index Advisor ([`optimizerService.js`](server/services/optimizerService.js), [`indexAdvisorService.js`](server/services/indexAdvisorService.js), [`InsightPanel.tsx`](client/components/InsightPanel.tsx)):**
+  * **SQL & Plan Rules:** Detects `SELECT *`, `DELETE`/`UPDATE` without `WHERE`, leading-wildcard `LIKE '%...'`, unbounded `SELECT` / `ORDER BY`, `WHERE ... IN (SELECT ...)`, `= NULL` / `!= NULL`, functions in `WHERE`, `Seq Scan`, high-cost nodes (`>500`), in-memory `Sort`, and `>10×` cardinality misestimations.
+  * **Specific Composite Index Recommendations:** Inspects `EXPLAIN` (`Seq Scan`, `Filter`, `Sort`), `pg_indexes`, `pg_class.reltuples`, `information_schema.columns`, and recent `query_history` workload to recommend ESR-ordered `CREATE INDEX` statements (equality → range → `ORDER BY ASC/DESC`), showing reason, conditions helped, expected impact + uncertainty, estimated B-Tree storage overhead, similar-index checks, and **Apply Index** with mandatory user confirmation.
+  * **Index Hygiene Advisor:** Flags **Duplicate**, **Prefix-Covered**, and **Unused** (`idx_scan = 0` in `pg_stat_user_indexes`) indexes with confirmation-gated `DROP INDEX`.
+* **Layer 2 — OpenRouter LLM + 3-State Circuit Breaker ([`optimizerService.js`](server/services/optimizerService.js)):**
   * Calls OpenRouter (`google/gemini-2.0-flash-001` → `openai/gpt-4o-mini` → `meta-llama/llama-3.3-70b-instruct`) with query, plan, and rule signals.
   * **Circuit Breaker (`CLOSED` / `OPEN` / `HALF_OPEN`):** `3` consecutive provider failures trip `OPEN` for `60s`, failing fast in `<1ms` to deterministic rule-based fallback (`aiMeta.source`) instead of blocking on upstream timeouts.
 
-### 4. Noisy-Neighbor Defenses
+### 5. Noisy-Neighbor Defenses
 * **Token-Bucket Rate Limiter ([`rateLimiter.js`](server/middleware/rateLimiter.js), [`queryRoutes.js`](server/routes/queryRoutes.js)):**
-  * Per-`userId` buckets: `30` burst / `0.5` tokens/s on `/api/query/run` and `/api/query/seed-demo`; `6` burst / `0.1` tokens/s on `/api/query/ai-optimize`.
+  * Per-`userId` buckets: `30` burst / `0.5` tokens/s on `/api/query/run`, `/api/query/seed-demo`, `/api/query/benchmark`, and `/api/query/compare`; `6` burst / `0.1` tokens/s on `/api/query/ai-optimize`.
   * Returns `429 Too Many Requests` with `Retry-After` and exposes `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` via CORS `exposedHeaders` ([`server.js`](server/server.js)).
 * **Per-Tenant Storage Quota ([`quotaService.js`](server/services/quotaService.js)):**
   * Computes live bytes across the user's schemas via `pg_total_relation_size` against a `25 MB` default cap (`TENANT_STORAGE_QUOTA_MB`).
   * Blocks `INSERT`, `CREATE`, `ALTER`, and `SELECT ... INTO` with `413 Payload Too Large` at quota while keeping `SELECT`, `DROP`, `DELETE`, `TRUNCATE`, `SHOW`, `DESCRIBE`, and `ANALYZE` available so tenants can inspect or free space.
 
-### 5. Real-Time Telemetry, Workbench & Supporting Pages
+### 6. Real-Time Telemetry, Workbench & Supporting Pages
 * **Overview, Analytics & Logs ([`statsService.js`](server/services/statsService.js), [`statsRoutes.js`](server/routes/statsRoutes.js), [`TelemetryGrid.tsx`](client/components/TelemetryGrid.tsx), [`QueryHistory.tsx`](client/components/QueryHistory.tsx)):**
   * Streams live per-user updates every `5s` via SSE (`/api/stats/stream`): QPS (1m), P95 latency (24h), slow queries (`>250ms`), 5-minute throughput buckets (last 60m), Index Plan Efficiency %, 8KB Buffer Cache Hit Rate %, `pg.Pool` (`active`, `idle`, `waiting`, `total`), Sandbox Storage Quota %, AI Circuit Breaker state, and execution audit logs.
-* **Workbench Tools ([`Workbench.tsx`](client/components/Workbench.tsx), [`SchemaExplorer.tsx`](client/components/SchemaExplorer.tsx), [`MissionsBar.tsx`](client/components/MissionsBar.tsx)):**
+* **Workbench Tools ([`Workbench.tsx`](client/components/Workbench.tsx), [`SchemaExplorer.tsx`](client/components/SchemaExplorer.tsx)):**
   * **Schema Explorer & 1-Click Demo Playground:** Introspects tables, row estimates, sizes, columns, PKs, and indexes (`GET /api/query/schema`), and seeds `departments` (6 rows) + `orders_demo` (3,000 rows) via `POST /api/query/seed-demo`.
-  * **Optimization Missions & Speedup Banner:** Interactive challenges (`Beat the Seq Scan`, `Refresh Planner Stats`, `Ditch Deep OFFSET`) and consecutive-run speedup comparisons.
-  * **Monaco Editor & Themes:** `⌘/Ctrl+Enter` execution, SQL templates, recent query history, JSON copy, and 11 color themes (`One Dark`, `One Light`, `Material`, `Monokai`, `Oceanic Next`, `Nord`, `Yeti`, `VS Code`, `Solarized Dark`, `Solarized Light`, `Twilight`).
+  * **Monaco Editor & Themes:** `⌘/Ctrl+Enter` execution, compact template pills, recent query history, JSON copy, and 11 color themes (`One Dark`, `One Light`, `Material`, `Monokai`, `Oceanic Next`, `Nord`, `Yeti`, `VS Code`, `Solarized Dark`, `Solarized Light`, `Twilight`).
 * **Documentation Routes:** `/docs`, `/api-docs`, and `/help`.
 
 ---
@@ -77,8 +85,11 @@ flowchart LR
 | `POST` | `/api/auth/signup` | Public | Create user + isolated `user_<id>` PostgreSQL schema |
 | `POST` | `/api/auth/login` | Public | Verify credentials and return JWT |
 | `GET` | `/api/query/schema` | JWT | List tables, columns, row estimates, sizes, and indexes in tenant schema |
+| `GET` | `/api/query/benchmarks` | JWT | List recent saved Before/After query benchmark comparisons |
 | `POST` | `/api/query/seed-demo` | JWT + Rate Limit | Seed `departments` + `orders_demo` (3,000 rows) |
-| `POST` | `/api/query/run` | JWT + Rate Limit + Quota | Translate, execute, run `EXPLAIN`, and log telemetry |
+| `POST` | `/api/query/run` | JWT + Rate Limit + Quota | Translate, execute, run `EXPLAIN`, index advisor, and log telemetry |
+| `POST` | `/api/query/benchmark` | JWT + Rate Limit | Run 1-warmup + 3-pass `READ ONLY` baseline or after-index benchmark |
+| `POST` | `/api/query/compare` | JWT + Rate Limit | Compare Query A vs Query B under matching warm-cache conditions |
 | `POST` | `/api/query/ai-optimize` | JWT + Rate Limit | Run OpenRouter AI optimization (with circuit breaker + fallback) |
 | `GET` | `/api/stats/dashboard` | JWT | Per-user QPS, P95, `pg.Pool`, storage quota, and circuit state |
 | `GET` | `/api/stats/slow-queries` | JWT | Recent queries exceeding `250ms` |
@@ -109,18 +120,18 @@ sqlens/
 │   │   ├── login/page.tsx          # Cold-start resilient login & engine status probe
 │   │   └── signup/page.tsx         # Password-rule validated signup
 │   └── components/
-│       ├── DashboardPage.tsx       # Main shell, SSE subscription, query/mission orchestration
-│       ├── Workbench.tsx           # Monaco editor, results table, tabs, speedup banner
+│       ├── DashboardPage.tsx       # Main shell, SSE subscription, query/benchmark orchestration
+│       ├── Workbench.tsx           # Monaco editor, results table, tabs
+│       ├── BenchmarkComparison.tsx # Before vs After Query A/B & index comparison UI
 │       ├── PipelineView.tsx        # 4-stage AST / translator / planner / buffer inspector
-│       ├── VisualPlan.tsx          # Execution tree, join badges, skew alerts, fullscreen zoom
-│       ├── InsightPanel.tsx        # Rule suggestions, one-click fixes, AI analysis + source badge
+│       ├── VisualPlan.tsx          # Execution tree, side-by-side plan diff, join badges, fullscreen zoom
+│       ├── InsightPanel.tsx        # Specific index advisor, hygiene warnings, AI analysis
 │       ├── SchemaExplorer.tsx      # Live schema tree + 1-click 3,000-row demo seeder
-│       ├── MissionsBar.tsx         # Interactive SQL optimization challenges
 │       ├── TelemetryGrid.tsx       # Overview KPIs, health cards, throughput & buffer analytics
 │       └── QueryHistory.tsx        # Audit logs table
 └── server/
     ├── server.js                   # Express app & CORS exposedHeaders
-    ├── init_db.js                  # Initializes public.users and public.query_history
+    ├── init_db.js                  # Initializes public.users, query_history, and query_benchmarks
     ├── db/connection.js            # pg.Pool, queryWithRetry, ensureTelemetrySchema, getPoolStats
     ├── middleware/
     │   ├── authMiddleware.js       # JWT Bearer / SSE query-token verification
@@ -129,7 +140,9 @@ sqlens/
     ├── controllers/                # authController.js, queryController.js
     └── services/
         ├── mysqlTranslator.js      # AST MySQL -> PostgreSQL compiler & dialect transforms
-        ├── optimizerService.js     # Rule engine, plan metrics, OpenRouter AI + circuit breaker
+        ├── optimizerService.js     # Rule engine, runnable SQL proposals, OpenRouter AI + circuit breaker
+        ├── indexAdvisorService.js  # Plan/schema/workload index recommendations & hygiene checks
+        ├── benchmarkService.js     # Warm-cache 3x median benchmarking & Before/After deltas
         ├── quotaService.js         # Per-tenant pg_total_relation_size quota enforcement
         └── statsService.js         # User-scoped QPS, P95, slow queries, and buffer analytics
 ```
@@ -169,7 +182,7 @@ NEXT_PUBLIC_API_URL=http://localhost:5000
 
 ### 4. Initialize the Database & Start Services
 ```bash
-# Initialize public.users and public.query_history
+# Initialize public.users, public.query_history, and public.query_benchmarks
 cd server
 node init_db.js
 
