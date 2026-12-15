@@ -11,8 +11,7 @@ import {
     Terminal,
     Search,
     GitBranch,
-    Gauge,
-    Bookmark
+    Gauge
 } from 'lucide-react';
 import styles from '../app/page.module.css';
 import { BenchmarkHistoryRow, BenchmarkResult, QueryResult, SchemaOverview } from './types';
@@ -63,6 +62,7 @@ interface WorkbenchProps {
     benchmarkHistory: BenchmarkHistoryRow[];
     isBenchmarking: boolean;
     onRunBenchmark: (mode: 'baseline' | 'compare' | 'auto') => void;
+    onCompareTwo: (queryA: string, queryB: string) => void;
 }
 
 const Workbench: React.FC<WorkbenchProps> = ({
@@ -94,7 +94,8 @@ const Workbench: React.FC<WorkbenchProps> = ({
     activeBenchmark,
     benchmarkHistory,
     isBenchmarking,
-    onRunBenchmark
+    onRunBenchmark,
+    onCompareTwo
 }) => {
     const handleRunClick = useCallback(async () => {
         const finalQuery = editorRef.current ? editorRef.current.getValue() : query;
@@ -106,7 +107,6 @@ const Workbench: React.FC<WorkbenchProps> = ({
 
     const [showFullHistory, setShowFullHistory] = React.useState(false);
     const displayedHistory = showFullHistory ? history : history.slice(0, 3);
-    const hasBaseline = Boolean(activeBenchmark?.before);
 
     return (
         <div className={styles.workspaceLayout}>
@@ -153,68 +153,18 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                 <Terminal size={14} /> main.sql
                             </div>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                            <button
-                                type="button"
-                                onClick={() => onRunBenchmark('baseline')}
-                                disabled={isBenchmarking || isExecuting}
-                                title="Pin current query as BEFORE baseline (3x warm median)"
-                                style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 5,
-                                    padding: '7px 11px',
-                                    borderRadius: 9,
-                                    border: '1px solid rgba(245, 158, 11, 0.38)',
-                                    background: 'rgba(245, 158, 11, 0.08)',
-                                    color: '#F59E0B',
-                                    fontSize: '0.76rem',
-                                    fontWeight: 700,
-                                    cursor: isBenchmarking ? 'wait' : 'pointer',
-                                }}
-                            >
-                                <Bookmark size={13} />
-                                Pin BEFORE
-                            </button>
-
-                            {hasBaseline && (
-                                <button
-                                    type="button"
-                                    onClick={() => onRunBenchmark('compare')}
-                                    disabled={isBenchmarking || isExecuting}
-                                    title="Compare current query against pinned BEFORE baseline (3x warm median)"
-                                    style={{
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: 5,
-                                        padding: '7px 11px',
-                                        borderRadius: 9,
-                                        border: '1px solid rgba(34, 197, 94, 0.4)',
-                                        background: 'rgba(34, 197, 94, 0.1)',
-                                        color: '#22C55E',
-                                        fontSize: '0.76rem',
-                                        fontWeight: 700,
-                                        cursor: isBenchmarking ? 'wait' : 'pointer',
-                                    }}
-                                >
-                                    <Gauge size={13} />
-                                    {isBenchmarking ? 'Comparing...' : 'Compare AFTER'}
-                                </button>
+                        <button
+                            className={`${styles.runBtn} ${isExecuting ? styles.btnLoading : ''}`}
+                            onClick={handleRunClick}
+                            disabled={isExecuting}
+                        >
+                            {isExecuting ? (
+                                <div className={styles.spin}><Terminal size={15} /></div>
+                            ) : (
+                                <Play size={15} fill="currentColor" />
                             )}
-
-                            <button
-                                className={`${styles.runBtn} ${isExecuting ? styles.btnLoading : ''}`}
-                                onClick={handleRunClick}
-                                disabled={isExecuting}
-                            >
-                                {isExecuting ? (
-                                    <div className={styles.spin}><Terminal size={15} /></div>
-                                ) : (
-                                    <Play size={15} fill="currentColor" />
-                                )}
-                                Run Query <span className={styles.kbd}>⌘↵</span>
-                            </button>
-                        </div>
+                            Run Query <span className={styles.kbd}>⌘↵</span>
+                        </button>
                     </div>
                     <div className={styles.monacoWrap}>
                         <Editor
@@ -340,13 +290,25 @@ const Workbench: React.FC<WorkbenchProps> = ({
                         )}
 
                         {activeResultTab === 'benchmark' && (
-                            <BenchmarkComparison
-                                currentQuery={query}
-                                benchmark={activeBenchmark}
-                                benchmarkHistory={benchmarkHistory}
-                                isBenchmarking={isBenchmarking}
-                                onRunBenchmark={onRunBenchmark}
-                            />
+                            <>
+                                {error && (
+                                    <div className={styles.errorState} style={{ marginBottom: 14 }}>
+                                        <div className={styles.errorIcon}>⚠️</div>
+                                        <div>
+                                            <h3>Benchmark Error</h3>
+                                            <p>{error}</p>
+                                        </div>
+                                    </div>
+                                )}
+                                <BenchmarkComparison
+                                    currentQuery={query}
+                                    benchmark={activeBenchmark}
+                                    benchmarkHistory={benchmarkHistory}
+                                    isBenchmarking={isBenchmarking}
+                                    onCompareTwo={onCompareTwo}
+                                    onRunBenchmark={(mode) => onRunBenchmark(mode)}
+                                />
+                            </>
                         )}
 
                         {activeResultTab === 'pipeline' && (

@@ -1,10 +1,9 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
     Gauge,
     Play,
-    Bookmark,
     ArrowRight,
     Zap,
     HardDrive,
@@ -20,7 +19,8 @@ interface BenchmarkComparisonProps {
     benchmark: BenchmarkResult | null;
     benchmarkHistory: BenchmarkHistoryRow[];
     isBenchmarking: boolean;
-    onRunBenchmark: (mode: 'baseline' | 'compare' | 'auto') => void;
+    onCompareTwo: (queryA: string, queryB: string) => void;
+    onRunBenchmark: (mode: 'baseline' | 'compare') => void;
 }
 
 const cardStyle: React.CSSProperties = {
@@ -30,19 +30,18 @@ const cardStyle: React.CSSProperties = {
     padding: 15,
 };
 
-const sqlPreviewStyle: React.CSSProperties = {
-    margin: '10px 0 0',
-    padding: '8px 10px',
-    borderRadius: 8,
-    background: 'var(--bg-page)',
+const textareaStyle: React.CSSProperties = {
+    width: '100%',
+    minHeight: 88,
+    padding: '10px 12px',
+    borderRadius: 9,
     border: '1px solid var(--border)',
+    background: 'var(--bg-page)',
+    color: 'var(--text-main)',
     fontFamily: "'JetBrains Mono', monospace",
-    fontSize: '0.72rem',
-    color: 'var(--text-secondary)',
-    whiteSpace: 'pre-wrap',
-    wordBreak: 'break-word',
-    maxHeight: 68,
-    overflow: 'auto',
+    fontSize: '0.78rem',
+    resize: 'vertical',
+    outline: 'none',
 };
 
 const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
@@ -50,8 +49,17 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
     benchmark,
     benchmarkHistory,
     isBenchmarking,
+    onCompareTwo,
     onRunBenchmark,
 }) => {
+    const [compareMode, setCompareMode] = useState<'two-queries' | 'index-change'>('two-queries');
+    const [queryA, setQueryA] = useState(
+        'SELECT id, amount, status FROM orders_demo ORDER BY id ASC LIMIT 2500, 20;'
+    );
+    const [queryB, setQueryB] = useState(
+        'SELECT id, amount, status FROM orders_demo WHERE id > 2500 ORDER BY id ASC LIMIT 20;'
+    );
+
     const before = benchmark?.before || null;
     const after = benchmark?.after || null;
     const comparison = benchmark?.comparison || null;
@@ -65,101 +73,180 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {/* Clear 2-Button Differentiation Bar */}
-            <div style={{ ...cardStyle, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-                <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800, fontSize: '0.92rem', color: 'var(--text-main)' }}>
-                        <Gauge size={17} color="#00E4FF" />
-                        Before vs. After Query Benchmark
-                    </div>
-                    <p style={{ margin: '3px 0 0', fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-                        1) Pin <strong>BEFORE</strong> query · 2) Add index or rewrite SQL · 3) Click <strong>Compare AFTER</strong> (3x warm median).
-                    </p>
+            {/* Mode Switcher */}
+            <div style={{ ...cardStyle, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800, fontSize: '0.92rem', color: 'var(--text-main)' }}>
+                    <Gauge size={17} color="#00E4FF" />
+                    Compare Query Performance
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 6, background: 'var(--bg-page)', padding: 4, borderRadius: 10, border: '1px solid var(--border)' }}>
                     <button
                         type="button"
-                        onClick={() => onRunBenchmark('baseline')}
-                        disabled={isBenchmarking}
+                        onClick={() => setCompareMode('two-queries')}
                         style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            padding: '7px 12px',
-                            borderRadius: 9,
-                            border: '1px solid rgba(245, 158, 11, 0.4)',
-                            background: 'rgba(245, 158, 11, 0.08)',
-                            color: '#F59E0B',
-                            fontSize: '0.76rem',
+                            padding: '5px 11px',
+                            borderRadius: 7,
+                            border: 'none',
+                            fontSize: '0.74rem',
                             fontWeight: 700,
-                            cursor: isBenchmarking ? 'wait' : 'pointer',
+                            cursor: 'pointer',
+                            background: compareMode === 'two-queries' ? 'var(--bg-card)' : 'transparent',
+                            color: compareMode === 'two-queries' ? '#00E4FF' : 'var(--text-secondary)',
                         }}
                     >
-                        {isBenchmarking ? <Loader2 size={13} className={styles.spin} /> : <Bookmark size={13} />}
-                        1. Pin BEFORE
+                        Compare Two Queries (A vs B)
                     </button>
-
                     <button
                         type="button"
-                        onClick={() => onRunBenchmark('compare')}
-                        disabled={isBenchmarking}
+                        onClick={() => setCompareMode('index-change')}
                         style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            padding: '7px 13px',
-                            borderRadius: 9,
-                            border: '1px solid rgba(34, 197, 94, 0.45)',
-                            background: 'rgba(34, 197, 94, 0.12)',
-                            color: '#22C55E',
-                            fontSize: '0.76rem',
+                            padding: '5px 11px',
+                            borderRadius: 7,
+                            border: 'none',
+                            fontSize: '0.74rem',
                             fontWeight: 700,
-                            cursor: isBenchmarking ? 'wait' : 'pointer',
+                            cursor: 'pointer',
+                            background: compareMode === 'index-change' ? 'var(--bg-card)' : 'transparent',
+                            color: compareMode === 'index-change' ? '#00E4FF' : 'var(--text-secondary)',
                         }}
                     >
-                        {isBenchmarking ? <Loader2 size={13} className={styles.spin} /> : <Play size={13} />}
-                        2. Compare AFTER
+                        Before &amp; After Index
                     </button>
                 </div>
             </div>
 
-            {!before ? (
-                <div className={styles.emptyStateContainer} style={{ padding: '28px 18px' }}>
-                    <Gauge size={32} opacity={0.3} />
-                    <p style={{ maxWidth: 440, textAlign: 'center', lineHeight: 1.5, fontSize: '0.84rem' }}>
-                        Click <strong>1. Pin BEFORE</strong> on your slow query, then add an index (or rewrite your SQL) and click <strong>2. Compare AFTER</strong>.
-                    </p>
-                </div>
-            ) : !after || !comparison ? (
-                <div style={{ ...cardStyle, borderColor: 'rgba(245, 158, 11, 0.4)', background: 'rgba(245, 158, 11, 0.05)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+            {compareMode === 'two-queries' ? (
+                <div style={cardStyle}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
                         <div>
-                            <div style={{ fontSize: '0.7rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.8px', color: '#F59E0B' }}>
-                                Pinned BEFORE Query ({before.iterations}x Warm Median)
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                                <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#F59E0B' }}>BEFORE (Query A)</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setQueryA(currentQuery)}
+                                    style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', fontSize: '0.7rem', cursor: 'pointer', textDecoration: 'underline' }}
+                                >
+                                    Use Editor SQL
+                                </button>
                             </div>
-                            <div style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--text-main)', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
-                                {before.execMs} ms <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#F59E0B' }}>· {before.scanType}</span>
-                            </div>
-                            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-                                Plan: {before.planMs} ms · Cost: {before.totalCost} · 8KB Pages: {before.sharedHitBlocks} hit / {before.sharedReadBlocks} disk
-                            </div>
+                            <textarea
+                                value={queryA}
+                                onChange={(e) => setQueryA(e.target.value)}
+                                style={textareaStyle}
+                                spellCheck={false}
+                            />
                         </div>
-                        <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', maxWidth: 280 }}>
-                            Apply <code>CREATE INDEX</code> or rewrite the query in the editor, then click <strong>2. Compare AFTER</strong>.
+
+                        <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                                <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#22C55E' }}>AFTER (Query B)</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setQueryB(currentQuery)}
+                                    style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', fontSize: '0.7rem', cursor: 'pointer', textDecoration: 'underline' }}
+                                >
+                                    Use Editor SQL
+                                </button>
+                            </div>
+                            <textarea
+                                value={queryB}
+                                onChange={(e) => setQueryB(e.target.value)}
+                                style={textareaStyle}
+                                spellCheck={false}
+                            />
                         </div>
                     </div>
-                    <pre style={sqlPreviewStyle}>{before.queryText || currentQuery}</pre>
+
+                    <div style={{ marginTop: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                        <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                            Runs both queries under identical warm-cache conditions (3x median).
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => onCompareTwo(queryA, queryB)}
+                            disabled={isBenchmarking || !queryA.trim() || !queryB.trim()}
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                padding: '8px 16px',
+                                borderRadius: 9,
+                                border: '1px solid rgba(0, 228, 255, 0.45)',
+                                background: 'rgba(0, 228, 255, 0.14)',
+                                color: '#00E4FF',
+                                fontSize: '0.78rem',
+                                fontWeight: 800,
+                                cursor: isBenchmarking ? 'wait' : 'pointer',
+                            }}
+                        >
+                            {isBenchmarking ? <Loader2 size={14} className={styles.spin} /> : <Zap size={14} />}
+                            {isBenchmarking ? 'Benchmarking...' : 'Compare A vs B'}
+                        </button>
+                    </div>
                 </div>
             ) : (
+                <div style={{ ...cardStyle, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', maxWidth: 420, lineHeight: 1.45 }}>
+                        Testing an index? <strong>Step 1:</strong> Measure your editor query before creating the index.{' '}
+                        <strong>Step 2:</strong> Run <code>CREATE INDEX</code> in the editor, then click <strong>Measure After Index</strong>.
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                            type="button"
+                            onClick={() => onRunBenchmark('baseline')}
+                            disabled={isBenchmarking}
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                padding: '8px 12px',
+                                borderRadius: 9,
+                                border: '1px solid rgba(245, 158, 11, 0.4)',
+                                background: 'rgba(245, 158, 11, 0.08)',
+                                color: '#F59E0B',
+                                fontSize: '0.76rem',
+                                fontWeight: 700,
+                                cursor: isBenchmarking ? 'wait' : 'pointer',
+                            }}
+                        >
+                            {isBenchmarking ? <Loader2 size={13} className={styles.spin} /> : <Play size={13} />}
+                            1. Measure Before Index
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => onRunBenchmark('compare')}
+                            disabled={isBenchmarking}
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                padding: '8px 12px',
+                                borderRadius: 9,
+                                border: '1px solid rgba(34, 197, 94, 0.45)',
+                                background: 'rgba(34, 197, 94, 0.12)',
+                                color: '#22C55E',
+                                fontSize: '0.76rem',
+                                fontWeight: 700,
+                                cursor: isBenchmarking ? 'wait' : 'pointer',
+                            }}
+                        >
+                            {isBenchmarking ? <Loader2 size={13} className={styles.spin} /> : <Zap size={13} />}
+                            2. Measure After Index
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {/* Comparison Output */}
+            {before && after && comparison ? (
                 <>
-                    {/* BEFORE vs AFTER Comparison Cards */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12, alignItems: 'stretch' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, alignItems: 'stretch' }}>
                         <div style={{ ...cardStyle, borderColor: 'rgba(245, 158, 11, 0.35)', background: 'rgba(245, 158, 11, 0.04)' }}>
                             <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.8px', color: '#F59E0B', marginBottom: 6 }}>
-                                BEFORE (Baseline)
+                                BEFORE
                             </div>
-                            <div style={{ fontSize: '1.75rem', fontWeight: 800, color: 'var(--text-main)', fontVariantNumeric: 'tabular-nums', lineHeight: 1.1 }}>
+                            <div style={{ fontSize: '1.85rem', fontWeight: 800, color: 'var(--text-main)', fontVariantNumeric: 'tabular-nums', lineHeight: 1.1 }}>
                                 {before.execMs} ms
                             </div>
                             <div style={{ marginTop: 6, display: 'inline-block', padding: '2px 9px', borderRadius: 999, fontSize: '0.72rem', fontWeight: 700, background: 'rgba(245, 158, 11, 0.14)', color: '#F59E0B' }}>
@@ -168,7 +255,6 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
                             <div style={{ marginTop: 10, fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
                                 Cost: {before.totalCost} · Pages: {before.sharedHitBlocks + before.sharedReadBlocks} ({before.bufferHitPct}% RAM)
                             </div>
-                            {before.queryText && <pre style={sqlPreviewStyle}>{before.queryText}</pre>}
                         </div>
 
                         <div
@@ -186,10 +272,7 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
                                     : 'rgba(239, 68, 68, 0.06)',
                             }}
                         >
-                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.7rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.8px', color: isFaster ? '#22C55E' : '#EF4444' }}>
-                                <Zap size={13} /> Result
-                            </div>
-                            <div style={{ fontSize: '1.75rem', fontWeight: 900, color: isFaster ? '#22C55E' : '#EF4444', lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>
+                            <div style={{ fontSize: '1.85rem', fontWeight: 900, color: isFaster ? '#22C55E' : '#EF4444', lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>
                                 {improvementLabel}
                             </div>
                             <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-main)' }}>
@@ -206,9 +289,9 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
 
                         <div style={{ ...cardStyle, borderColor: 'rgba(34, 197, 94, 0.45)', background: 'rgba(34, 197, 94, 0.05)' }}>
                             <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.8px', color: '#22C55E', marginBottom: 6 }}>
-                                AFTER (Optimized)
+                                AFTER
                             </div>
-                            <div style={{ fontSize: '1.75rem', fontWeight: 800, color: 'var(--text-main)', fontVariantNumeric: 'tabular-nums', lineHeight: 1.1 }}>
+                            <div style={{ fontSize: '1.85rem', fontWeight: 800, color: 'var(--text-main)', fontVariantNumeric: 'tabular-nums', lineHeight: 1.1 }}>
                                 {after.execMs} ms
                             </div>
                             <div style={{ marginTop: 6, display: 'inline-block', padding: '2px 9px', borderRadius: 999, fontSize: '0.72rem', fontWeight: 700, background: 'rgba(34, 197, 94, 0.14)', color: '#22C55E' }}>
@@ -217,7 +300,6 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
                             <div style={{ marginTop: 10, fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
                                 Cost: {after.totalCost} · Pages: {after.sharedHitBlocks + after.sharedReadBlocks} ({after.bufferHitPct}% RAM)
                             </div>
-                            {(after.queryText || currentQuery) && <pre style={sqlPreviewStyle}>{after.queryText || currentQuery}</pre>}
                         </div>
                     </div>
 
@@ -243,7 +325,19 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
                         </span>
                     </div>
                 </>
-            )}
+            ) : before && compareMode === 'index-change' ? (
+                <div style={{ ...cardStyle, borderColor: 'rgba(245, 158, 11, 0.4)', background: 'rgba(245, 158, 11, 0.05)' }}>
+                    <div style={{ fontSize: '0.7rem', fontWeight: 800, textTransform: 'uppercase', color: '#F59E0B' }}>
+                        Before-Index Baseline Recorded
+                    </div>
+                    <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--text-main)', marginTop: 4 }}>
+                        {before.execMs} ms · <span style={{ color: '#F59E0B' }}>{before.scanType}</span>
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+                        Now create your index in the editor and click <strong>2. Measure After Index</strong>.
+                    </div>
+                </div>
+            ) : null}
 
             {benchmarkHistory.length > 0 && (
                 <div style={cardStyle}>

@@ -603,6 +603,87 @@ exports.runBenchmark = async (req, res) => {
     }
 };
 
+exports.compareQueries = async (req, res) => {
+    const { queryA, queryB, iterations = 3 } = req.body;
+    const { schemaName, id: userId } = req.user;
+
+    if (!queryA || !queryA.trim() || !queryB || !queryB.trim()) {
+        return res.status(400).json({ error: 'Both Query A (Before) and Query B (After) are required.' });
+    }
+
+    if (!/^\s*(SELECT|WITH)\b/i.test(queryA) || !/^\s*(SELECT|WITH)\b/i.test(queryB)) {
+        return res.status(400).json({ error: 'Only SELECT or WITH (CTE) queries can be compared.' });
+    }
+
+    let safeSchema;
+    try {
+        safeSchema = assertSafeSchemaName(schemaName);
+    } catch (err) {
+        return res.status(403).json({ error: err.message });
+    }
+
+    await db.ensureTelemetrySchema();
+
+    const translator = new MySQLTranslator(safeSchema);
+    const client = await db.pool.connect();
+
+    try {
+        const translatedA = translator.translate(queryA);
+        const translatedB = translator.translate(queryB);
+
+        if (translatedA.isMeta || translatedA.noTransaction || translatedB.isMeta || translatedB.noTransaction) {
+            return res.status(400).json({ error: 'Metadata and DDL statements cannot be compared.' });
+        }
+
+        const benchA = await benchmarkService.runComparableBenchmark(client, {
+            pgQuery: translatedA.pgQuery,
+            safeSchema,
+            timeoutMs: STATEMENT_TIMEOUT_MS,
+            iterations,
+        });
+
+        const benchB = await benchmarkService.runComparableBenchmark(client, {
+            pgQuery: translatedB.pgQuery,
+            safeSchema,
+            timeoutMs: STATEMENT_TIMEOUT_MS,
+            iterations,
+        });
+
+        const before = { ...benchA.snapshot, queryText: queryA.trim() };
+        const after = { ...benchB.snapshot, queryText: queryB.trim() };
+        const comparison = benchmarkService.computeComparison(before, after);
+        const fingerprint = benchmarkService.computeFingerprint(queryB);
+
+        const saved = await benchmarkService.saveComparison(client, {
+            userId,
+            fingerprint,
+            queryText: `${queryA.trim().slice(0, 80)}  →  ${queryB.trim().slice(0, 80)}`,
+            before,
+            after,
+            comparison,
+        });
+
+        return res.json({
+            mode: 'compare',
+            id: saved.id,
+            fingerprint,
+            before,
+            after,
+            comparison,
+        });
+    } catch (error) {
+        console.error('Compare Queries Error:', error.message);
+        let userMessage = error.message;
+        userMessage = userMessage.replace(/relation/gi, 'table');
+        userMessage = userMessage.replace(/schema/gi, 'database');
+        return res.status(500).json({ error: userMessage });
+    } finally {
+        try { await client.query('RESET search_path'); } catch (_) { }
+        try { await client.query('RESET statement_timeout'); } catch (_) { }
+        client.release();
+    }
+};
+
 exports.getBenchmarks = async (req, res) => {
     try {
         await db.ensureTelemetrySchema();

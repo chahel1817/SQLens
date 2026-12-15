@@ -443,6 +443,49 @@ export default function DashboardPage() {
     }
   };
 
+  const handleCompareTwo = async (queryA: string, queryB: string) => {
+    if (!queryA.trim() || !queryB.trim() || isBenchmarking || !token) return;
+
+    setIsBenchmarking(true);
+    setError(null);
+    setActiveResultTab('benchmark');
+
+    try {
+      const res = await fetch(`${API_URL}/api/query/compare`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ queryA, queryB, iterations: 3 }),
+      });
+      const data = await res.json();
+
+      if (res.status === 401 || res.status === 403) {
+        clearClientSession();
+        router.replace('/login');
+        return;
+      }
+
+      if (!res.ok) throw new Error(data.error || 'Comparison failed');
+
+      setActiveBenchmark({
+        mode: data.mode,
+        id: data.id,
+        fingerprint: data.fingerprint,
+        before: data.before,
+        after: data.after,
+        comparison: data.comparison,
+      });
+
+      void fetchBenchmarks(token);
+    } catch (err: unknown) {
+      setError(getErrorMessage(err));
+    } finally {
+      setIsBenchmarking(false);
+    }
+  };
+
   const handleAiOptimize = async () => {
     const finalQuery = editorRef.current?.getValue() || query;
     if (!result || isAiLoading || !finalQuery.trim() || !token) return;
@@ -644,6 +687,7 @@ export default function DashboardPage() {
             benchmarkHistory={benchmarkHistory}
             isBenchmarking={isBenchmarking}
             onRunBenchmark={(mode) => { void handleRunBenchmark(mode); }}
+            onCompareTwo={(qA, qB) => { void handleCompareTwo(qA, qB); }}
             renderSuggestions={() => (
               <InsightPanel
                 suggestions={result?.suggestions || []}
