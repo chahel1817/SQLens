@@ -16,12 +16,34 @@ import { BenchmarkHistoryRow, BenchmarkResult } from './types';
 
 interface BenchmarkComparisonProps {
     currentQuery: string;
+    queryA: string;
+    setQueryA: (val: string) => void;
+    queryB: string;
+    setQueryB: (val: string) => void;
     benchmark: BenchmarkResult | null;
     benchmarkHistory: BenchmarkHistoryRow[];
     isBenchmarking: boolean;
     onCompareTwo: (queryA: string, queryB: string) => void;
     onRunBenchmark: (mode: 'baseline' | 'compare') => void;
 }
+
+const COMPARE_PRESETS = [
+    {
+        label: 'OFFSET vs Keyset',
+        a: 'SELECT id, amount, status FROM orders_demo ORDER BY id ASC LIMIT 2500, 20;',
+        b: 'SELECT id, amount, status FROM orders_demo WHERE id > 2500 ORDER BY id ASC LIMIT 20;',
+    },
+    {
+        label: 'Subquery vs JOIN',
+        a: 'SELECT id, amount FROM orders_demo WHERE dept_id IN (SELECT id FROM departments WHERE budget > 200000);',
+        b: 'SELECT o.id, o.amount FROM orders_demo o JOIN departments d ON o.dept_id = d.id WHERE d.budget > 200000;',
+    },
+    {
+        label: 'Wildcard LIKE vs Exact',
+        a: "SELECT id, customer_tier, amount FROM orders_demo WHERE customer_tier LIKE '%ent%';",
+        b: "SELECT id, customer_tier, amount FROM orders_demo WHERE customer_tier = 'enterprise';",
+    },
+];
 
 const cardStyle: React.CSSProperties = {
     background: 'var(--bg-card)',
@@ -46,6 +68,10 @@ const textareaStyle: React.CSSProperties = {
 
 const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
     currentQuery,
+    queryA,
+    setQueryA,
+    queryB,
+    setQueryB,
     benchmark,
     benchmarkHistory,
     isBenchmarking,
@@ -53,12 +79,6 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
     onRunBenchmark,
 }) => {
     const [compareMode, setCompareMode] = useState<'two-queries' | 'index-change'>('two-queries');
-    const [queryA, setQueryA] = useState(
-        'SELECT id, amount, status FROM orders_demo ORDER BY id ASC LIMIT 2500, 20;'
-    );
-    const [queryB, setQueryB] = useState(
-        'SELECT id, amount, status FROM orders_demo WHERE id > 2500 ORDER BY id ASC LIMIT 20;'
-    );
 
     const before = benchmark?.before || null;
     const after = benchmark?.after || null;
@@ -118,6 +138,32 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
 
             {compareMode === 'two-queries' ? (
                 <div style={cardStyle}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+                        <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Examples:</span>
+                        {COMPARE_PRESETS.map((preset) => (
+                            <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() => {
+                                    setQueryA(preset.a);
+                                    setQueryB(preset.b);
+                                }}
+                                style={{
+                                    padding: '3px 9px',
+                                    borderRadius: 999,
+                                    border: '1px solid var(--border)',
+                                    background: 'var(--bg-page)',
+                                    color: 'var(--text-secondary)',
+                                    fontSize: '0.7rem',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                }}
+                            >
+                                {preset.label}
+                            </button>
+                        ))}
+                    </div>
+
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
                         <div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
@@ -133,6 +179,7 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
                             <textarea
                                 value={queryA}
                                 onChange={(e) => setQueryA(e.target.value)}
+                                placeholder="Paste slow / original SELECT query..."
                                 style={textareaStyle}
                                 spellCheck={false}
                             />
@@ -152,6 +199,7 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
                             <textarea
                                 value={queryB}
                                 onChange={(e) => setQueryB(e.target.value)}
+                                placeholder="Paste optimized SELECT query..."
                                 style={textareaStyle}
                                 spellCheck={false}
                             />
@@ -188,7 +236,7 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
             ) : (
                 <div style={{ ...cardStyle, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
                     <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', maxWidth: 420, lineHeight: 1.45 }}>
-                        Testing an index? <strong>Step 1:</strong> Measure your editor query before creating the index.{' '}
+                        Testing an index on your editor query? <strong>Step 1:</strong> Measure before creating the index.{' '}
                         <strong>Step 2:</strong> Run <code>CREATE INDEX</code> in the editor, then click <strong>Measure After Index</strong>.
                     </div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

@@ -61,6 +61,10 @@ interface WorkbenchProps {
     activeBenchmark: BenchmarkResult | null;
     benchmarkHistory: BenchmarkHistoryRow[];
     isBenchmarking: boolean;
+    compareQueryA: string;
+    setCompareQueryA: (val: string) => void;
+    compareQueryB: string;
+    setCompareQueryB: (val: string) => void;
     onRunBenchmark: (mode: 'baseline' | 'compare' | 'auto') => void;
     onCompareTwo: (queryA: string, queryB: string) => void;
 }
@@ -94,6 +98,10 @@ const Workbench: React.FC<WorkbenchProps> = ({
     activeBenchmark,
     benchmarkHistory,
     isBenchmarking,
+    compareQueryA,
+    setCompareQueryA,
+    compareQueryB,
+    setCompareQueryB,
     onRunBenchmark,
     onCompareTwo
 }) => {
@@ -302,6 +310,10 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                 )}
                                 <BenchmarkComparison
                                     currentQuery={query}
+                                    queryA={compareQueryA}
+                                    setQueryA={setCompareQueryA}
+                                    queryB={compareQueryB}
+                                    setQueryB={setCompareQueryB}
                                     benchmark={activeBenchmark}
                                     benchmarkHistory={benchmarkHistory}
                                     isBenchmarking={isBenchmarking}

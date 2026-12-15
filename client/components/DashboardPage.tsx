@@ -142,6 +142,8 @@ export default function DashboardPage() {
   const [activeBenchmark, setActiveBenchmark] = useState<BenchmarkResult | null>(null);
   const [benchmarkHistory, setBenchmarkHistory] = useState<BenchmarkHistoryRow[]>([]);
   const [isBenchmarking, setIsBenchmarking] = useState(false);
+  const [compareQueryA, setCompareQueryA] = useState('');
+  const [compareQueryB, setCompareQueryB] = useState('');
 
   const editorRef = useRef<MonacoEditor | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
@@ -314,6 +316,12 @@ export default function DashboardPage() {
       sessionStorage.setItem('sqlens_result', JSON.stringify(data));
       if (data.benchmark) {
         setActiveBenchmark(data.benchmark);
+      } else if (/^\s*(SELECT|WITH)\b/i.test(finalQuery)) {
+        setActiveBenchmark(null);
+      }
+
+      if (/^\s*(SELECT|WITH)\b/i.test(finalQuery)) {
+        setCompareQueryA((prev) => prev || finalQuery);
       }
 
       if (/^\s*(CREATE|DROP|ALTER|INSERT|ANALYZE)\b/i.test(finalQuery)) {
@@ -686,6 +694,10 @@ export default function DashboardPage() {
             activeBenchmark={activeBenchmark}
             benchmarkHistory={benchmarkHistory}
             isBenchmarking={isBenchmarking}
+            compareQueryA={compareQueryA}
+            setCompareQueryA={setCompareQueryA}
+            compareQueryB={compareQueryB}
+            setCompareQueryB={setCompareQueryB}
             onRunBenchmark={(mode) => { void handleRunBenchmark(mode); }}
             onCompareTwo={(qA, qB) => { void handleCompareTwo(qA, qB); }}
             renderSuggestions={() => (
