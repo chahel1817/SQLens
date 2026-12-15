@@ -94,6 +94,29 @@ function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Unexpected error';
 }
 
+function clientRewriteFallback(rawQuery: string): string {
+  const q = rawQuery.trim();
+  const offsetMatch = q.match(/\bLIMIT\s+(\d+)\s*,\s*(\d+)\s*;?$/i);
+  if (offsetMatch && Number(offsetMatch[1]) > 0) {
+    const offset = Number(offsetMatch[1]);
+    const limit = Number(offsetMatch[2]);
+    if (/\bWHERE\b/i.test(q)) {
+      return q
+        .replace(/\bWHERE\b/i, `WHERE id > ${offset} AND`)
+        .replace(/\bLIMIT\s+\d+\s*,\s*\d+\s*;?$/i, `LIMIT ${limit};`);
+    }
+    if (/\bORDER\s+BY\b/i.test(q)) {
+      return q
+        .replace(/\bORDER\s+BY\b/i, `WHERE id > ${offset} ORDER BY`)
+        .replace(/\bLIMIT\s+\d+\s*,\s*\d+\s*;?$/i, `LIMIT ${limit};`);
+    }
+  }
+  if (/LIKE\s+['"]%[^'"]+['"]/i.test(q)) {
+    return q.replace(/LIKE\s+(['"])%([^'"]+)\1/gi, 'LIKE $1$2$1');
+  }
+  return q;
+}
+
 function setClientTokenCookie(token: string) {
   if (typeof document === 'undefined') {
     return;
@@ -326,7 +349,7 @@ export default function DashboardPage() {
 
       if (/^\s*(SELECT|WITH)\b/i.test(finalQuery)) {
         setCompareQueryA(finalQuery);
-        setCompareQueryB(data.optimizedProposal?.sql || finalQuery);
+        setCompareQueryB(data.optimizedProposal?.sql || clientRewriteFallback(finalQuery));
       }
 
       if (/^\s*(CREATE|DROP|ALTER|INSERT|ANALYZE)\b/i.test(finalQuery)) {
