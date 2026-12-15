@@ -21,7 +21,18 @@ import TelemetryGrid from './TelemetryGrid';
 import InsightPanel from './InsightPanel';
 import QueryHistory from './QueryHistory';
 import { OptimizationMission } from './MissionsBar';
-import { QueryResult, DbStats, SlowQuery, AnalyticsData, UserLog, AiResult, SchemaOverview, SpeedupComparison } from './types';
+import {
+  QueryResult,
+  DbStats,
+  SlowQuery,
+  AnalyticsData,
+  UserLog,
+  AiResult,
+  SchemaOverview,
+  SpeedupComparison,
+  BenchmarkResult,
+  BenchmarkHistoryRow
+} from './types';
 
 const TEMPLATES = [
   { label: 'Show Tables', query: 'SHOW TABLES;', icon: '📋' },
@@ -49,7 +60,7 @@ const THEMES = [
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
 
 type DashboardTab = 'dashboard' | 'queries' | 'performance' | 'logs';
-type ResultTab = 'results' | 'pipeline' | 'plan' | 'suggestions';
+type ResultTab = 'results' | 'benchmark' | 'pipeline' | 'plan' | 'suggestions';
 type MonacoEditor = {
   getValue: () => string;
   setValue: (value: string) => void;
@@ -132,6 +143,9 @@ export default function DashboardPage() {
   const [completedMissions, setCompletedMissions] = useState<string[]>([]);
   const [speedup, setSpeedup] = useState<SpeedupComparison | null>(null);
   const [missionToast, setMissionToast] = useState<string | null>(null);
+  const [activeBenchmark, setActiveBenchmark] = useState<BenchmarkResult | null>(null);
+  const [benchmarkHistory, setBenchmarkHistory] = useState<BenchmarkHistoryRow[]>([]);
+  const [isBenchmarking, setIsBenchmarking] = useState(false);
 
   const editorRef = useRef<MonacoEditor | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
@@ -179,6 +193,19 @@ export default function DashboardPage() {
       setIsSchemaLoading(false);
     }
   }, []);
+
+  const fetchBenchmarks = useCallback(async (activeToken: string) => {
+    try {
+      const res = await fetch(`${API_URL}/api/query/benchmarks`, {
+        headers: { Authorization: `Bearer ${activeToken}` },
+      });
+      if (res.ok) {
+        setBenchmarkHistory(await res.json());
+      }
+    } catch (err) {
+      console.error('Benchmarks fetch fail:', err);
+    }
+  }, []);
   const fetchStats = useCallback(async (activeToken: string) => {
     try {
       const authHeader = { Authorization: `Bearer ${activeToken}` };
@@ -221,6 +248,7 @@ export default function DashboardPage() {
     const statsTimeout = window.setTimeout(() => {
       void fetchStats(savedToken);
       void fetchSchema(savedToken);
+      void fetchBenchmarks(savedToken);
     }, 0);
 
     const evtSource = new EventSource(`${API_URL}/api/stats/stream?token=${savedToken}`);
@@ -255,7 +283,7 @@ export default function DashboardPage() {
       evtSource.close();
       clearInterval(pingInterval);
     };
-  }, [fetchStats, fetchSchema, router]);
+  }, [fetchStats, fetchSchema, fetchBenchmarks, router]);
 
   const changeTheme = (newTheme: string) => {
     setTheme(newTheme);
@@ -292,6 +320,9 @@ export default function DashboardPage() {
       if (!res.ok) throw new Error(data.error || 'Query execution failed');
       setResult(data);
       sessionStorage.setItem('sqlens_result', JSON.stringify(data));
+      if (data.benchmark) {
+        setActiveBenchmark(data.benchmark);
+      }
 
       // Evaluate Before/After Speedup & Optimization Missions
       const currMs = data.metrics?.executionTimeMs ?? parseFloat(String(data.executionTime || '0')) * 1000;
@@ -422,6 +453,65 @@ export default function DashboardPage() {
   const handleLoadMission = (mission: OptimizationMission) => {
     loadTemplate(mission.starterSql);
     setSpeedup(null);
+  };
+
+  const handleRunBenchmark = async (mode: 'baseline' | 'compare' | 'auto') => {
+    const finalQuery = editorRef.current ? editorRef.current.getValue() : query;
+    if (!finalQuery.trim() || isBenchmarking || !token) return;
+
+    setIsBenchmarking(true);
+    setError(null);
+    setActiveResultTab('benchmark');
+
+    try {
+      const res = await fetch(`${API_URL}/api/query/benchmark`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ query: finalQuery, mode, iterations: 3 }),
+      });
+      const data = await res.json();
+
+      if (res.status === 401 || res.status === 403) {
+        clearClientSession();
+        router.replace('/login');
+        return;
+      }
+
+      if (!res.ok) throw new Error(data.error || 'Benchmark failed');
+
+      setActiveBenchmark({
+        mode: data.mode,
+        id: data.id,
+        fingerprint: data.fingerprint,
+        before: data.before,
+        after: data.after,
+        comparison: data.comparison,
+      });
+
+      if (data.explainPlan) {
+        setResult((prev) => ({
+          results: prev?.results || [],
+          rowCount: prev?.rowCount ?? null,
+          executionTime: data.after ? `${(data.after.execMs / 1000).toFixed(4)}s` : `${(data.before.execMs / 1000).toFixed(4)}s`,
+          explainPlan: data.explainPlan,
+          metrics: data.metrics,
+          pipeline: data.pipeline,
+          benchmark: data,
+          suggestions: prev?.suggestions || [],
+        }));
+      }
+
+      if (data.comparison) {
+        void fetchBenchmarks(token);
+      }
+    } catch (err: unknown) {
+      setError(getErrorMessage(err));
+    } finally {
+      setIsBenchmarking(false);
+    }
   };
 
   const handleAiOptimize = async () => {
@@ -624,6 +714,10 @@ export default function DashboardPage() {
             onLoadMission={handleLoadMission}
             speedup={speedup}
             missionToast={missionToast}
+            activeBenchmark={activeBenchmark}
+            benchmarkHistory={benchmarkHistory}
+            isBenchmarking={isBenchmarking}
+            onRunBenchmark={(mode) => { void handleRunBenchmark(mode); }}
             renderSuggestions={() => (
               <InsightPanel
                 suggestions={result?.suggestions || []}

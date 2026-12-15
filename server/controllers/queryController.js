@@ -2,6 +2,7 @@ const db = require('../db/connection');
 const optimizer = require('../services/optimizerService');
 const MySQLTranslator = require('../services/mysqlTranslator');
 const quotaService = require('../services/quotaService');
+const benchmarkService = require('../services/benchmarkService');
 
 const STATEMENT_TIMEOUT_MS = 8000;
 
@@ -40,7 +41,7 @@ function assertSafeSchemaName(name) {
     return name.toLowerCase();
 }
 
-async function recordQueryHistory(executor, { userId, query, executionTime, metrics }) {
+async function recordQueryHistory(executor, { userId, query, executionTime, metrics, fingerprint, primaryScanType, totalCost }) {
     try {
         await executor.query(
             `INSERT INTO public.query_history (
@@ -52,8 +53,11 @@ async function recordQueryHistory(executor, { userId, query, executionTime, metr
                 shared_hit_blocks,
                 shared_read_blocks,
                 used_index,
-                seq_scan_count
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+                seq_scan_count,
+                query_fingerprint,
+                primary_scan_type,
+                total_cost
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
             [
                 userId,
                 query,
@@ -64,6 +68,9 @@ async function recordQueryHistory(executor, { userId, query, executionTime, metr
                 metrics?.sharedReadBlocks ?? 0,
                 metrics?.usedIndex ?? false,
                 metrics?.seqScanCount ?? 0,
+                fingerprint || null,
+                primaryScanType || null,
+                totalCost ?? null,
             ]
         );
     } catch (_) {
@@ -213,8 +220,40 @@ exports.runQuery = async (req, res) => {
         const planMetrics = optimizer.extractPlanMetrics(explainPlan);
         const allSuggestions = [...querySuggestions, ...planSuggestions];
 
+        const isReadExplain = /^\s*(SELECT|WITH)\b/i.test(query) && Array.isArray(explainPlan);
+        const fingerprint = benchmarkService.computeFingerprint(query);
+        const primaryScanType = isReadExplain
+            ? benchmarkService.extractPrimaryScanType(explainPlan, planMetrics)
+            : null;
+        const totalCost = isReadExplain ? (explainPlan?.[0]?.Plan?.['Total Cost'] ?? null) : null;
+
+        let benchmark = null;
+        if (isReadExplain) {
+            try {
+                const beforeBaseline = await benchmarkService.findBaselineForQuery(client, userId, fingerprint);
+                if (beforeBaseline) {
+                    const afterSnapshot = benchmarkService.buildSnapshotFromPlan(executionTime, explainPlan, planMetrics);
+                    benchmark = {
+                        mode: 'auto',
+                        fingerprint,
+                        before: beforeBaseline,
+                        after: afterSnapshot,
+                        comparison: benchmarkService.computeComparison(beforeBaseline, afterSnapshot),
+                    };
+                }
+            } catch (_) { }
+        }
+
         // 7. Log history inside the transaction
-        await recordQueryHistory(client, { userId, query, executionTime, metrics: planMetrics });
+        await recordQueryHistory(client, {
+            userId,
+            query,
+            executionTime,
+            metrics: planMetrics,
+            fingerprint,
+            primaryScanType,
+            totalCost,
+        });
 
         await client.query('COMMIT');
         inTransaction = false;
@@ -237,6 +276,7 @@ exports.runQuery = async (req, res) => {
             explainPlan: explainPlan,
             metrics: planMetrics,
             pipeline,
+            benchmark,
             suggestions: allSuggestions
         });
 
@@ -442,6 +482,116 @@ exports.seedDemo = async (req, res) => {
         try { await client.query('RESET search_path'); } catch (_) { }
         try { await client.query('RESET statement_timeout'); } catch (_) { }
         client.release();
+    }
+};
+
+exports.runBenchmark = async (req, res) => {
+    const { query, mode = 'auto', iterations = 3 } = req.body;
+    const { schemaName, id: userId } = req.user;
+
+    if (!query || !query.trim()) {
+        return res.status(400).json({ error: 'Query is required for benchmarking.' });
+    }
+
+    if (!/^\s*(SELECT|WITH)\b/i.test(query)) {
+        return res.status(400).json({ error: 'Only SELECT or WITH (CTE) queries can be benchmarked repeatedly.' });
+    }
+
+    let safeSchema;
+    try {
+        safeSchema = assertSafeSchemaName(schemaName);
+    } catch (err) {
+        return res.status(403).json({ error: err.message });
+    }
+
+    await db.ensureTelemetrySchema();
+
+    const translator = new MySQLTranslator(safeSchema);
+    const client = await db.pool.connect();
+
+    try {
+        const translated = translator.translate(query);
+        if (translated.isMeta || translated.noTransaction) {
+            return res.status(400).json({ error: 'Metadata and DDL statements cannot be benchmarked.' });
+        }
+
+        const pipeline = buildPipelinePayload(query, translated);
+        const fingerprint = benchmarkService.computeFingerprint(query);
+
+        const benchResult = await benchmarkService.runComparableBenchmark(client, {
+            pgQuery: translated.pgQuery,
+            safeSchema,
+            timeoutMs: STATEMENT_TIMEOUT_MS,
+            iterations,
+        });
+
+        const existingBaseline = mode === 'baseline'
+            ? null
+            : await benchmarkService.findBaselineForQuery(client, userId, fingerprint);
+
+        if (mode === 'baseline' || !existingBaseline) {
+            const saved = await benchmarkService.saveBaseline(client, {
+                userId,
+                fingerprint,
+                queryText: query.trim(),
+                snapshot: benchResult.snapshot,
+            });
+
+            return res.json({
+                mode: 'baseline',
+                id: saved.id,
+                fingerprint,
+                before: benchResult.snapshot,
+                after: null,
+                comparison: null,
+                explainPlan: benchResult.explainPlan,
+                metrics: benchResult.metrics,
+                pipeline,
+            });
+        }
+
+        const comparison = benchmarkService.computeComparison(existingBaseline, benchResult.snapshot);
+        const saved = await benchmarkService.saveComparison(client, {
+            userId,
+            fingerprint,
+            queryText: query.trim(),
+            before: existingBaseline,
+            after: benchResult.snapshot,
+            comparison,
+        });
+
+        return res.json({
+            mode: 'compare',
+            id: saved.id,
+            fingerprint,
+            before: existingBaseline,
+            after: benchResult.snapshot,
+            comparison,
+            explainPlan: benchResult.explainPlan,
+            metrics: benchResult.metrics,
+            pipeline,
+        });
+    } catch (error) {
+        console.error('Benchmark Error:', error.message);
+        let userMessage = error.message;
+        userMessage = userMessage.replace(/relation/gi, 'table');
+        userMessage = userMessage.replace(/schema/gi, 'database');
+        return res.status(500).json({ error: userMessage });
+    } finally {
+        try { await client.query('RESET search_path'); } catch (_) { }
+        try { await client.query('RESET statement_timeout'); } catch (_) { }
+        client.release();
+    }
+};
+
+exports.getBenchmarks = async (req, res) => {
+    try {
+        await db.ensureTelemetrySchema();
+        const benchmarks = await benchmarkService.listUserBenchmarks(db, req.user.id);
+        res.json(benchmarks);
+    } catch (error) {
+        console.error('Fetch Benchmarks Error:', error.message);
+        res.status(500).json({ error: 'Failed to load benchmark history.' });
     }
 };
 

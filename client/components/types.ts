@@ -98,6 +98,61 @@ export type PipelineStageInfo = {
     dialectTransforms: string[];
 };
 
+export type BenchmarkSnapshot = {
+    execMs: number;
+    planMs: number;
+    scanType: string;
+    totalCost: number;
+    sharedHitBlocks: number;
+    sharedReadBlocks: number;
+    bufferHitPct: number;
+    iterations: number;
+    usedIndex?: boolean;
+    seqScanCount?: number;
+};
+
+export type BenchmarkComparisonDelta = {
+    improvementPct: number;
+    speedupFactor: number;
+    pagesSaved: number;
+    beforePages: number;
+    afterPages: number;
+    costReductionPct: number;
+    scanChanged: boolean;
+    cacheComparability: string;
+};
+
+export type BenchmarkResult = {
+    mode: 'baseline' | 'compare' | 'auto';
+    id?: number;
+    fingerprint: string;
+    before: BenchmarkSnapshot;
+    after: BenchmarkSnapshot | null;
+    comparison: BenchmarkComparisonDelta | null;
+};
+
+export type BenchmarkHistoryRow = {
+    id: number;
+    query_fingerprint: string;
+    query_text: string;
+    before_exec_ms: number;
+    after_exec_ms: number;
+    before_plan_ms: number;
+    after_plan_ms: number;
+    before_scan: string;
+    after_scan: string;
+    before_cost: number;
+    after_cost: number;
+    before_hit_blocks: number;
+    after_hit_blocks: number;
+    before_read_blocks: number;
+    after_read_blocks: number;
+    improvement_pct: number;
+    speedup_factor: number;
+    iterations: number;
+    time: string;
+};
+
 export type QueryResult = {
     results: Record<string, unknown>[];
     rowCount: number | null;
@@ -105,6 +160,7 @@ export type QueryResult = {
     explainPlan: ExplainPlanWrapper[] | null;
     metrics?: PlanMetrics | null;
     pipeline?: PipelineStageInfo | null;
+    benchmark?: BenchmarkResult | null;
     suggestions: Suggestion[];
 };
 

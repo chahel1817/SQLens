@@ -10,14 +10,16 @@ import {
     Check,
     Terminal,
     Search,
-    GitBranch
+    GitBranch,
+    Gauge
 } from 'lucide-react';
 import styles from '../app/page.module.css';
-import { QueryResult, SchemaOverview, SpeedupComparison } from './types';
+import { BenchmarkHistoryRow, BenchmarkResult, QueryResult, SchemaOverview, SpeedupComparison } from './types';
 import VisualPlan from './VisualPlan';
 import PipelineView from './PipelineView';
 import SchemaExplorer from './SchemaExplorer';
 import MissionsBar, { OptimizationMission } from './MissionsBar';
+import BenchmarkComparison from './BenchmarkComparison';
 
 type MonacoEditorHandle = {
     getValue: () => string;
@@ -41,8 +43,8 @@ interface WorkbenchProps {
     handleEditorDidMount: (editor: MonacoEditorHandle, monaco: MonacoApiHandle) => void;
     result: QueryResult | null;
     error: string | null;
-    activeResultTab: 'results' | 'pipeline' | 'plan' | 'suggestions';
-    setActiveResultTab: (tab: 'results' | 'pipeline' | 'plan' | 'suggestions') => void;
+    activeResultTab: 'results' | 'benchmark' | 'pipeline' | 'plan' | 'suggestions';
+    setActiveResultTab: (tab: 'results' | 'benchmark' | 'pipeline' | 'plan' | 'suggestions') => void;
     copyResults: () => void;
     copied: boolean;
     templates: { label: string; query: string; icon: string }[];
@@ -60,6 +62,10 @@ interface WorkbenchProps {
     onLoadMission: (mission: OptimizationMission) => void;
     speedup: SpeedupComparison | null;
     missionToast: string | null;
+    activeBenchmark: BenchmarkResult | null;
+    benchmarkHistory: BenchmarkHistoryRow[];
+    isBenchmarking: boolean;
+    onRunBenchmark: (mode: 'baseline' | 'compare' | 'auto') => void;
 }
 
 const Workbench: React.FC<WorkbenchProps> = ({
@@ -90,7 +96,11 @@ const Workbench: React.FC<WorkbenchProps> = ({
     completedMissions,
     onLoadMission,
     speedup,
-    missionToast
+    missionToast,
+    activeBenchmark,
+    benchmarkHistory,
+    isBenchmarking,
+    onRunBenchmark
 }) => {
 
     // Internal handler to sync state before running
@@ -164,18 +174,42 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                 <Terminal size={14} /> main.sql
                             </div>
                         </div>
-                        <button
-                            className={`${styles.runBtn} ${isExecuting ? styles.btnLoading : ''}`}
-                            onClick={handleRunClick}
-                            disabled={isExecuting}
-                        >
-                            {isExecuting ? (
-                                <div className={styles.spin}><Terminal size={16} /></div>
-                            ) : (
-                                <Play size={16} fill="currentColor" />
-                            )}
-                            Run Query <span className={styles.kbd}>⌘↵</span>
-                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <button
+                                type="button"
+                                onClick={() => onRunBenchmark('auto')}
+                                disabled={isBenchmarking || isExecuting}
+                                title="Run buffer-cache-aware 3x warm benchmark"
+                                style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                    padding: '8px 13px',
+                                    borderRadius: 10,
+                                    border: '1px solid rgba(0, 228, 255, 0.35)',
+                                    background: 'rgba(0, 228, 255, 0.08)',
+                                    color: '#00E4FF',
+                                    fontSize: '0.8rem',
+                                    fontWeight: 700,
+                                    cursor: isBenchmarking ? 'wait' : 'pointer',
+                                }}
+                            >
+                                <Gauge size={15} />
+                                {isBenchmarking ? 'Benchmarking...' : 'Benchmark (3x)'}
+                            </button>
+                            <button
+                                className={`${styles.runBtn} ${isExecuting ? styles.btnLoading : ''}`}
+                                onClick={handleRunClick}
+                                disabled={isExecuting}
+                            >
+                                {isExecuting ? (
+                                    <div className={styles.spin}><Terminal size={16} /></div>
+                                ) : (
+                                    <Play size={16} fill="currentColor" />
+                                )}
+                                Run Query <span className={styles.kbd}>⌘↵</span>
+                            </button>
+                        </div>
                     </div>
                     <div className={styles.monacoWrap}>
                         <Editor
@@ -236,6 +270,23 @@ const Workbench: React.FC<WorkbenchProps> = ({
                             {speedup.prevBlocks > 0 && ` · 8KB Pages: ${speedup.prevBlocks} → ${speedup.currBlocks}`}
                             {speedup.scanImproved && ' · Seq Scan → Index Scan'}
                         </span>
+                        <button
+                            type="button"
+                            onClick={() => setActiveResultTab('benchmark')}
+                            style={{
+                                marginLeft: 'auto',
+                                background: 'rgba(0, 228, 255, 0.14)',
+                                border: '1px solid rgba(0, 228, 255, 0.35)',
+                                color: '#00E4FF',
+                                borderRadius: 8,
+                                padding: '4px 10px',
+                                fontSize: '0.74rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                            }}
+                        >
+                            View Comparison →
+                        </button>
                     </div>
                 )}
 
@@ -249,6 +300,19 @@ const Workbench: React.FC<WorkbenchProps> = ({
                             >
                                 <Terminal size={15} /> Results
                                 {result?.results && <span className={styles.tabBadge}>{result.results.length}</span>}
+                            </button>
+                            <button
+                                className={`${styles.tabBtn} ${activeResultTab === 'benchmark' ? styles.tabActive : ''}`}
+                                onClick={() => setActiveResultTab('benchmark')}
+                            >
+                                <Gauge size={15} /> Compare
+                                {activeBenchmark?.comparison && (
+                                    <span className={styles.tabBadge} style={{ background: 'rgba(34, 197, 94, 0.18)', color: '#22C55E' }}>
+                                        {activeBenchmark.comparison.improvementPct >= 0
+                                            ? `${Math.round(activeBenchmark.comparison.improvementPct)}%`
+                                            : `${Math.round(activeBenchmark.comparison.improvementPct)}%`}
+                                    </span>
+                                )}
                             </button>
                             <button
                                 className={`${styles.tabBtn} ${activeResultTab === 'pipeline' ? styles.tabActive : ''}`}
@@ -317,6 +381,15 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                     </div>
                                 )}
                             </div>
+                        )}
+
+                        {activeResultTab === 'benchmark' && (
+                            <BenchmarkComparison
+                                benchmark={activeBenchmark}
+                                benchmarkHistory={benchmarkHistory}
+                                isBenchmarking={isBenchmarking}
+                                onRunBenchmark={onRunBenchmark}
+                            />
                         )}
 
                         {activeResultTab === 'pipeline' && (
