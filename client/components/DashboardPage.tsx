@@ -142,8 +142,12 @@ export default function DashboardPage() {
   const [activeBenchmark, setActiveBenchmark] = useState<BenchmarkResult | null>(null);
   const [benchmarkHistory, setBenchmarkHistory] = useState<BenchmarkHistoryRow[]>([]);
   const [isBenchmarking, setIsBenchmarking] = useState(false);
-  const [compareQueryA, setCompareQueryA] = useState('');
-  const [compareQueryB, setCompareQueryB] = useState('');
+  const [compareQueryA, setCompareQueryA] = useState(
+    'SELECT id, amount, status FROM orders_demo ORDER BY id ASC LIMIT 2500, 20;'
+  );
+  const [compareQueryB, setCompareQueryB] = useState(
+    'SELECT id, amount, status FROM orders_demo WHERE id > 2500 ORDER BY id ASC LIMIT 20;'
+  );
 
   const editorRef = useRef<MonacoEditor | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
@@ -318,10 +322,6 @@ export default function DashboardPage() {
         setActiveBenchmark(data.benchmark);
       } else if (/^\s*(SELECT|WITH)\b/i.test(finalQuery)) {
         setActiveBenchmark(null);
-      }
-
-      if (/^\s*(SELECT|WITH)\b/i.test(finalQuery)) {
-        setCompareQueryA((prev) => prev || finalQuery);
       }
 
       if (/^\s*(CREATE|DROP|ALTER|INSERT|ANALYZE)\b/i.test(finalQuery)) {

@@ -188,13 +188,22 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
                         <div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                                 <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#22C55E' }}>AFTER (Query B)</span>
-                                <button
-                                    type="button"
-                                    onClick={() => setQueryB(currentQuery)}
-                                    style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', fontSize: '0.7rem', cursor: 'pointer', textDecoration: 'underline' }}
-                                >
-                                    Use Editor SQL
-                                </button>
+                                <div style={{ display: 'flex', gap: 10 }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setQueryB(queryA)}
+                                        style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', fontSize: '0.7rem', cursor: 'pointer', textDecoration: 'underline' }}
+                                    >
+                                        Copy from A
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setQueryB(currentQuery)}
+                                        style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', fontSize: '0.7rem', cursor: 'pointer', textDecoration: 'underline' }}
+                                    >
+                                        Use Editor SQL
+                                    </button>
+                                </div>
                             </div>
                             <textarea
                                 value={queryB}
