@@ -20,7 +20,6 @@ import Workbench from './Workbench';
 import TelemetryGrid from './TelemetryGrid';
 import InsightPanel from './InsightPanel';
 import QueryHistory from './QueryHistory';
-import { OptimizationMission } from './MissionsBar';
 import {
   QueryResult,
   DbStats,
@@ -29,7 +28,6 @@ import {
   UserLog,
   AiResult,
   SchemaOverview,
-  SpeedupComparison,
   BenchmarkResult,
   BenchmarkHistoryRow
 } from './types';
@@ -140,16 +138,13 @@ export default function DashboardPage() {
   const [schemaOverview, setSchemaOverview] = useState<SchemaOverview | null>(null);
   const [isSchemaLoading, setIsSchemaLoading] = useState(false);
   const [isSeeding, setIsSeeding] = useState(false);
-  const [completedMissions, setCompletedMissions] = useState<string[]>([]);
-  const [speedup, setSpeedup] = useState<SpeedupComparison | null>(null);
-  const [missionToast, setMissionToast] = useState<string | null>(null);
+  const [statusToast, setStatusToast] = useState<string | null>(null);
   const [activeBenchmark, setActiveBenchmark] = useState<BenchmarkResult | null>(null);
   const [benchmarkHistory, setBenchmarkHistory] = useState<BenchmarkHistoryRow[]>([]);
   const [isBenchmarking, setIsBenchmarking] = useState(false);
 
   const editorRef = useRef<MonacoEditor | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
-  const lastBenchRef = useRef<{ execMs: number; totalBlocks: number; seqScanCount: number } | null>(null);
   const router = useRouter();
 
   // Load persistent state from storage after mounting
@@ -173,9 +168,6 @@ export default function DashboardPage() {
 
     const savedTheme = localStorage.getItem('sqlens_theme');
     if (savedTheme) setTheme(savedTheme);
-
-    const savedMissions = localStorage.getItem('sqlens_missions_done');
-    if (savedMissions) setCompletedMissions(parseStoredJson<string[]>(savedMissions, []));
   }, []);
 
   const fetchSchema = useCallback(async (activeToken: string) => {
@@ -324,68 +316,6 @@ export default function DashboardPage() {
         setActiveBenchmark(data.benchmark);
       }
 
-      // Evaluate Before/After Speedup & Optimization Missions
-      const currMs = data.metrics?.executionTimeMs ?? parseFloat(String(data.executionTime || '0')) * 1000;
-      const currBlocks = (data.metrics?.sharedHitBlocks || 0) + (data.metrics?.sharedReadBlocks || 0);
-      const currSeqScans = data.metrics?.seqScanCount ?? 0;
-
-      if (data.explainPlan && currMs > 0) {
-        const prev = lastBenchRef.current;
-        if (prev && prev.execMs > 0) {
-          const factor = Math.round((prev.execMs / currMs) * 10) / 10;
-          const scanImproved = prev.seqScanCount > 0 && currSeqScans === 0;
-          if (factor >= 1.2 || scanImproved) {
-            setSpeedup({
-              factor,
-              prevMs: prev.execMs,
-              currMs,
-              prevBlocks: prev.totalBlocks,
-              currBlocks,
-              scanImproved,
-            });
-          } else {
-            setSpeedup(null);
-          }
-        }
-        lastBenchRef.current = { execMs: currMs, totalBlocks: currBlocks, seqScanCount: currSeqScans };
-      } else {
-        setSpeedup(null);
-      }
-
-      const newlySolved: string[] = [];
-      if (/orders_demo/i.test(finalQuery) && data.metrics?.usedIndex && currSeqScans === 0) {
-        newlySolved.push('seq-scan-join');
-      }
-      if (
-        (/^\s*ANALYZE\s+(?:TABLE\s+)?orders_demo\b/i.test(finalQuery) ||
-          (/orders_demo/i.test(finalQuery) &&
-            data.metrics?.planningTimeMs !== null &&
-            (data.metrics?.misestimations?.length ?? 0) === 0))
-      ) {
-        newlySolved.push('cure-skew');
-      }
-      if (
-        /orders_demo/i.test(finalQuery) &&
-        /\bWHERE\b[\s\S]*\bid\s*[><]/i.test(finalQuery) &&
-        !/\bOFFSET\b/i.test(finalQuery) &&
-        !/LIMIT\s+\d+\s*,/i.test(finalQuery) &&
-        data.metrics?.usedIndex
-      ) {
-        newlySolved.push('keyset-pagination');
-      }
-
-      if (newlySolved.length > 0) {
-        setCompletedMissions((prev) => {
-          const added = newlySolved.filter((id) => !prev.includes(id));
-          if (added.length === 0) return prev;
-          const updated = [...prev, ...added];
-          localStorage.setItem('sqlens_missions_done', JSON.stringify(updated));
-          setMissionToast(`Mission Complete! Solved ${updated.length}/3 SQL optimization challenges.`);
-          window.setTimeout(() => setMissionToast(null), 5000);
-          return updated;
-        });
-      }
-
       if (/^\s*(CREATE|DROP|ALTER|INSERT|ANALYZE)\b/i.test(finalQuery)) {
         void fetchSchema(token);
       }
@@ -398,7 +328,6 @@ export default function DashboardPage() {
     } catch (err: unknown) {
       setError(getErrorMessage(err));
       setResult(null);
-      setSpeedup(null);
       sessionStorage.removeItem('sqlens_result');
     } finally {
       setIsExecuting(false);
@@ -441,18 +370,13 @@ export default function DashboardPage() {
       if (!res.ok) throw new Error(data.error || 'Failed to seed demo dataset');
       await fetchSchema(token);
       void fetchStats(token);
-      setMissionToast('Demo Playground ready: departments (6) & orders_demo (3,000 rows) created!');
-      window.setTimeout(() => setMissionToast(null), 4500);
+      setStatusToast('Demo Playground seeded: departments (6) & orders_demo (3,000 rows).');
+      window.setTimeout(() => setStatusToast(null), 4000);
     } catch (err: unknown) {
       setError(getErrorMessage(err));
     } finally {
       setIsSeeding(false);
     }
-  };
-
-  const handleLoadMission = (mission: OptimizationMission) => {
-    loadTemplate(mission.starterSql);
-    setSpeedup(null);
   };
 
   const handleRunBenchmark = async (mode: 'baseline' | 'compare' | 'auto') => {
@@ -470,7 +394,12 @@ export default function DashboardPage() {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ query: finalQuery, mode, iterations: 3 }),
+        body: JSON.stringify({
+          query: finalQuery,
+          mode,
+          iterations: 3,
+          baselineSnapshot: mode === 'compare' ? activeBenchmark?.before : undefined,
+        }),
       });
       const data = await res.json();
 
@@ -710,10 +639,7 @@ export default function DashboardPage() {
             isSeeding={isSeeding}
             onRefreshSchema={() => { if (token) void fetchSchema(token); }}
             onSeedDemo={() => { void handleSeedDemo(); }}
-            completedMissions={completedMissions}
-            onLoadMission={handleLoadMission}
-            speedup={speedup}
-            missionToast={missionToast}
+            statusToast={statusToast}
             activeBenchmark={activeBenchmark}
             benchmarkHistory={benchmarkHistory}
             isBenchmarking={isBenchmarking}

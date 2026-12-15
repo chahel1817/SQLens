@@ -109,6 +109,7 @@ export type BenchmarkSnapshot = {
     iterations: number;
     usedIndex?: boolean;
     seqScanCount?: number;
+    queryText?: string;
 };
 
 export type BenchmarkComparisonDelta = {

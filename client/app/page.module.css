@@ -623,23 +623,23 @@
 
 .templateRow {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .templateCard {
   background: var(--bg-card);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 12px 18px;
-  font-size: 0.82rem;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--text-secondary);
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   cursor: pointer;
   transition: all 0.2s;
-  flex: 1;
 }
 
 .templateCard:hover {
@@ -1827,32 +1827,32 @@
 /* ═══════════ UNIFIED WORKSPACE LAYOUT ═══════════ */
 .workspaceLayout {
   display: grid;
-  grid-template-columns: 1fr 340px;
-  gap: 24px;
-  padding: 0 40px 40px;
+  grid-template-columns: 1fr 290px;
+  gap: 18px;
+  padding: 0 24px 28px;
   align-items: flex-start;
 }
 
 .workspaceLeft {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 14px;
   min-width: 0;
 }
 
 .workspaceRight {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 14px;
   position: sticky;
-  top: 100px;
+  top: 96px;
 }
 
 .sideCard {
   background: var(--bg-card);
   border: 1px solid var(--border);
-  border-radius: 20px;
-  padding: 20px;
+  border-radius: 16px;
+  padding: 15px;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
 }
 

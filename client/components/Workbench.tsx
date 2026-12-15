@@ -11,14 +11,14 @@ import {
     Terminal,
     Search,
     GitBranch,
-    Gauge
+    Gauge,
+    Bookmark
 } from 'lucide-react';
 import styles from '../app/page.module.css';
-import { BenchmarkHistoryRow, BenchmarkResult, QueryResult, SchemaOverview, SpeedupComparison } from './types';
+import { BenchmarkHistoryRow, BenchmarkResult, QueryResult, SchemaOverview } from './types';
 import VisualPlan from './VisualPlan';
 import PipelineView from './PipelineView';
 import SchemaExplorer from './SchemaExplorer';
-import MissionsBar, { OptimizationMission } from './MissionsBar';
 import BenchmarkComparison from './BenchmarkComparison';
 
 type MonacoEditorHandle = {
@@ -58,10 +58,7 @@ interface WorkbenchProps {
     isSeeding: boolean;
     onRefreshSchema: () => void;
     onSeedDemo: () => void;
-    completedMissions: string[];
-    onLoadMission: (mission: OptimizationMission) => void;
-    speedup: SpeedupComparison | null;
-    missionToast: string | null;
+    statusToast: string | null;
     activeBenchmark: BenchmarkResult | null;
     benchmarkHistory: BenchmarkHistoryRow[];
     isBenchmarking: boolean;
@@ -93,80 +90,62 @@ const Workbench: React.FC<WorkbenchProps> = ({
     isSeeding,
     onRefreshSchema,
     onSeedDemo,
-    completedMissions,
-    onLoadMission,
-    speedup,
-    missionToast,
+    statusToast,
     activeBenchmark,
     benchmarkHistory,
     isBenchmarking,
     onRunBenchmark
 }) => {
-
-    // Internal handler to sync state before running
     const handleRunClick = useCallback(async () => {
         const finalQuery = editorRef.current ? editorRef.current.getValue() : query;
-
-        // Persist the query to parent state and storage
         setQuery(finalQuery);
         sessionStorage.setItem('sqlens_query', finalQuery);
-
         if (!finalQuery.trim()) return;
         onRun();
     }, [onRun, editorRef, query, setQuery]);
 
     const [showFullHistory, setShowFullHistory] = React.useState(false);
     const displayedHistory = showFullHistory ? history : history.slice(0, 3);
-    const hasDemoTables = Boolean(schemaOverview?.tables?.some((t) => t.name === 'orders_demo'));
+    const hasBaseline = Boolean(activeBenchmark?.before);
 
     return (
         <div className={styles.workspaceLayout}>
             <div className={styles.workspaceLeft}>
-                {/* Section: Optimization Missions */}
-                <MissionsBar
-                    completedIds={completedMissions}
-                    hasDemoTables={hasDemoTables}
-                    isSeeding={isSeeding}
-                    onLoadMission={onLoadMission}
-                    onSeedDemo={onSeedDemo}
-                />
-
-                {missionToast && (
+                {statusToast && (
                     <div
                         style={{
-                            marginBottom: 14,
-                            padding: '10px 14px',
-                            borderRadius: 12,
-                            background: 'rgba(34, 197, 94, 0.12)',
-                            border: '1px solid rgba(34, 197, 94, 0.45)',
+                            padding: '8px 14px',
+                            borderRadius: 10,
+                            background: 'rgba(34, 197, 94, 0.1)',
+                            border: '1px solid rgba(34, 197, 94, 0.35)',
                             color: '#22C55E',
-                            fontSize: '0.84rem',
-                            fontWeight: 700,
+                            fontSize: '0.8rem',
+                            fontWeight: 600,
                             display: 'flex',
                             alignItems: 'center',
                             gap: 8,
                         }}
                     >
-                        <ZapIcon size={16} /> {missionToast}
+                        <Check size={14} /> {statusToast}
                     </div>
                 )}
 
-                {/* Section: Templates */}
-                <div className={styles.templates}>
-                    <div className={styles.templatesLabel}>
-                        <Search size={14} /> Quick Templates
-                    </div>
-                    <div className={styles.templateRow}>
-                        {templates.map((t, i) => (
-                            <div key={i} className={styles.templateCard} onClick={() => loadTemplate(t.query)}>
-                                <span className={styles.templateEmoji}>{t.icon}</span>
-                                <span className={styles.templateText}>{t.label}</span>
-                            </div>
-                        ))}
-                    </div>
+                {/* Compact Quick Templates */}
+                <div className={styles.templateRow}>
+                    {templates.map((t, i) => (
+                        <button
+                            key={i}
+                            type="button"
+                            className={styles.templateCard}
+                            onClick={() => loadTemplate(t.query)}
+                        >
+                            <span>{t.icon}</span>
+                            <span>{t.label}</span>
+                        </button>
+                    ))}
                 </div>
 
-                {/* Section: Editor */}
+                {/* SQL Editor */}
                 <div className={styles.editorSection}>
                     <div className={styles.editorTopBar}>
                         <div className={styles.editorTabs}>
@@ -174,38 +153,64 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                 <Terminal size={14} /> main.sql
                             </div>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                             <button
                                 type="button"
-                                onClick={() => onRunBenchmark('auto')}
+                                onClick={() => onRunBenchmark('baseline')}
                                 disabled={isBenchmarking || isExecuting}
-                                title="Run buffer-cache-aware 3x warm benchmark"
+                                title="Pin current query as BEFORE baseline (3x warm median)"
                                 style={{
                                     display: 'inline-flex',
                                     alignItems: 'center',
-                                    gap: 6,
-                                    padding: '8px 13px',
-                                    borderRadius: 10,
-                                    border: '1px solid rgba(0, 228, 255, 0.35)',
-                                    background: 'rgba(0, 228, 255, 0.08)',
-                                    color: '#00E4FF',
-                                    fontSize: '0.8rem',
+                                    gap: 5,
+                                    padding: '7px 11px',
+                                    borderRadius: 9,
+                                    border: '1px solid rgba(245, 158, 11, 0.38)',
+                                    background: 'rgba(245, 158, 11, 0.08)',
+                                    color: '#F59E0B',
+                                    fontSize: '0.76rem',
                                     fontWeight: 700,
                                     cursor: isBenchmarking ? 'wait' : 'pointer',
                                 }}
                             >
-                                <Gauge size={15} />
-                                {isBenchmarking ? 'Benchmarking...' : 'Benchmark (3x)'}
+                                <Bookmark size={13} />
+                                Pin BEFORE
                             </button>
+
+                            {hasBaseline && (
+                                <button
+                                    type="button"
+                                    onClick={() => onRunBenchmark('compare')}
+                                    disabled={isBenchmarking || isExecuting}
+                                    title="Compare current query against pinned BEFORE baseline (3x warm median)"
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 5,
+                                        padding: '7px 11px',
+                                        borderRadius: 9,
+                                        border: '1px solid rgba(34, 197, 94, 0.4)',
+                                        background: 'rgba(34, 197, 94, 0.1)',
+                                        color: '#22C55E',
+                                        fontSize: '0.76rem',
+                                        fontWeight: 700,
+                                        cursor: isBenchmarking ? 'wait' : 'pointer',
+                                    }}
+                                >
+                                    <Gauge size={13} />
+                                    {isBenchmarking ? 'Comparing...' : 'Compare AFTER'}
+                                </button>
+                            )}
+
                             <button
                                 className={`${styles.runBtn} ${isExecuting ? styles.btnLoading : ''}`}
                                 onClick={handleRunClick}
                                 disabled={isExecuting}
                             >
                                 {isExecuting ? (
-                                    <div className={styles.spin}><Terminal size={16} /></div>
+                                    <div className={styles.spin}><Terminal size={15} /></div>
                                 ) : (
-                                    <Play size={16} fill="currentColor" />
+                                    <Play size={15} fill="currentColor" />
                                 )}
                                 Run Query <span className={styles.kbd}>⌘↵</span>
                             </button>
@@ -213,19 +218,19 @@ const Workbench: React.FC<WorkbenchProps> = ({
                     </div>
                     <div className={styles.monacoWrap}>
                         <Editor
-                            height="340px"
+                            height="230px"
                             defaultLanguage="mysql"
                             theme={['one-light', 'yeti', 'solarized-light'].includes(theme) ? 'vs-light' : 'vs-dark'}
                             defaultValue={query}
                             onMount={handleEditorDidMount}
                             options={{
                                 minimap: { enabled: false },
-                                fontSize: 15,
+                                fontSize: 14,
                                 fontFamily: "'JetBrains Mono', monospace",
                                 lineNumbers: 'on',
                                 scrollBeyondLastLine: false,
                                 automaticLayout: true,
-                                padding: { top: 16 },
+                                padding: { top: 12 },
                                 renderLineHighlight: 'all',
                                 cursorBlinking: 'smooth',
                                 suggestOnTriggerCharacters: true,
@@ -235,62 +240,15 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                     useShadows: false,
                                     verticalHasArrows: false,
                                     horizontalHasArrows: false,
-                                    verticalScrollbarSize: 10,
-                                    horizontalScrollbarSize: 10
+                                    verticalScrollbarSize: 8,
+                                    horizontalScrollbarSize: 8
                                 }
                             }}
                         />
                     </div>
                 </div>
 
-                {/* Before vs After Speedup Banner */}
-                {speedup && (
-                    <div
-                        style={{
-                            marginBottom: 14,
-                            padding: '11px 16px',
-                            borderRadius: 12,
-                            background: 'linear-gradient(90deg, rgba(0, 228, 255, 0.12), rgba(34, 197, 94, 0.12))',
-                            border: '1px solid rgba(0, 228, 255, 0.35)',
-                            color: 'var(--text-main)',
-                            fontSize: '0.84rem',
-                            fontWeight: 700,
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            alignItems: 'center',
-                            gap: 10,
-                        }}
-                    >
-                        <ZapIcon size={16} color="#00E4FF" />
-                        <span>
-                            {speedup.factor >= 1.2 ? `${speedup.factor}× faster!` : 'Plan optimized!'}
-                        </span>
-                        <span style={{ opacity: 0.85, fontWeight: 500 }}>
-                            {speedup.prevMs.toFixed(2)}ms → {speedup.currMs.toFixed(2)}ms
-                            {speedup.prevBlocks > 0 && ` · 8KB Pages: ${speedup.prevBlocks} → ${speedup.currBlocks}`}
-                            {speedup.scanImproved && ' · Seq Scan → Index Scan'}
-                        </span>
-                        <button
-                            type="button"
-                            onClick={() => setActiveResultTab('benchmark')}
-                            style={{
-                                marginLeft: 'auto',
-                                background: 'rgba(0, 228, 255, 0.14)',
-                                border: '1px solid rgba(0, 228, 255, 0.35)',
-                                color: '#00E4FF',
-                                borderRadius: 8,
-                                padding: '4px 10px',
-                                fontSize: '0.74rem',
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                            }}
-                        >
-                            View Comparison →
-                        </button>
-                    </div>
-                )}
-
-                {/* Section: Results */}
+                {/* Results & Analysis Tabs */}
                 <div className={styles.resultsSection} ref={resultsRef}>
                     <div className={styles.resultsHeader}>
                         <div className={styles.tabRow}>
@@ -298,19 +256,17 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                 className={`${styles.tabBtn} ${activeResultTab === 'results' ? styles.tabActive : ''}`}
                                 onClick={() => setActiveResultTab('results')}
                             >
-                                <Terminal size={15} /> Results
+                                <Terminal size={14} /> Results
                                 {result?.results && <span className={styles.tabBadge}>{result.results.length}</span>}
                             </button>
                             <button
                                 className={`${styles.tabBtn} ${activeResultTab === 'benchmark' ? styles.tabActive : ''}`}
                                 onClick={() => setActiveResultTab('benchmark')}
                             >
-                                <Gauge size={15} /> Compare
+                                <Gauge size={14} /> Compare
                                 {activeBenchmark?.comparison && (
                                     <span className={styles.tabBadge} style={{ background: 'rgba(34, 197, 94, 0.18)', color: '#22C55E' }}>
-                                        {activeBenchmark.comparison.improvementPct >= 0
-                                            ? `${Math.round(activeBenchmark.comparison.improvementPct)}%`
-                                            : `${Math.round(activeBenchmark.comparison.improvementPct)}%`}
+                                        {Math.round(activeBenchmark.comparison.improvementPct)}%
                                     </span>
                                 )}
                             </button>
@@ -318,19 +274,19 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                 className={`${styles.tabBtn} ${activeResultTab === 'pipeline' ? styles.tabActive : ''}`}
                                 onClick={() => setActiveResultTab('pipeline')}
                             >
-                                <GitBranch size={15} /> Pipeline
+                                <GitBranch size={14} /> Pipeline
                             </button>
                             <button
                                 className={`${styles.tabBtn} ${activeResultTab === 'plan' ? styles.tabActive : ''}`}
                                 onClick={() => setActiveResultTab('plan')}
                             >
-                                <Search size={15} /> Execution Plan
+                                <Search size={14} /> Execution Plan
                             </button>
                             <button
                                 className={`${styles.tabBtn} ${activeResultTab === 'suggestions' ? styles.tabActive : ''}`}
                                 onClick={() => setActiveResultTab('suggestions')}
                             >
-                                <ZapIcon size={15} /> Intelligence
+                                <ZapIcon size={14} /> Intelligence
                                 {(result?.suggestions?.length || 0) > 0 && (
                                     <span className={styles.tabBadgeWarn}>{result?.suggestions?.length}</span>
                                 )}
@@ -376,7 +332,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                     </table>
                                 ) : (
                                     <div className={styles.emptyStateContainer}>
-                                        <div className={styles.emptyIcon}><Terminal size={40} /></div>
+                                        <div className={styles.emptyIcon}><Terminal size={34} /></div>
                                         <p>Run a query to see results</p>
                                     </div>
                                 )}
@@ -385,6 +341,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
 
                         {activeResultTab === 'benchmark' && (
                             <BenchmarkComparison
+                                currentQuery={query}
                                 benchmark={activeBenchmark}
                                 benchmarkHistory={benchmarkHistory}
                                 isBenchmarking={isBenchmarking}
@@ -413,7 +370,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
                 </div>
             </div>
 
-            {/* Sidebar: Schema Explorer, History & Health */}
+            {/* Compact Right Sidebar: Schema Explorer & Recent Queries */}
             <div className={styles.workspaceRight}>
                 <SchemaExplorer
                     schemaOverview={schemaOverview}
@@ -423,60 +380,29 @@ const Workbench: React.FC<WorkbenchProps> = ({
                     onSeedDemo={onSeedDemo}
                     onSelectQuery={loadTemplate}
                 />
+
                 <div className={styles.sideCard}>
-                    <h4 className={styles.sideTitle}><History size={14} /> Recent Queries</h4>
+                    <h4 className={styles.sideTitle}><History size={13} /> Recent Queries</h4>
                     <div className={styles.historyList}>
                         {displayedHistory.length > 0 ? displayedHistory.map((h, i) => (
                             <button key={i} className={styles.historyItem} onClick={() => loadTemplate(h)}>
                                 <span className={styles.historyText}>{h}</span>
                             </button>
-                        )) : <p style={{ opacity: 0.5, fontSize: '0.8rem' }}>No history yet.</p>}
+                        )) : <p style={{ opacity: 0.5, fontSize: '0.78rem', margin: 0 }}>No history yet.</p>}
 
                         {history.length > 3 && (
                             <button
                                 className={styles.viewMoreBtn}
                                 onClick={() => setShowFullHistory(!showFullHistory)}
                             >
-                                {showFullHistory ? 'View Less' : `View More (${history.length - 3} more)`}
+                                {showFullHistory ? 'View Less' : `View More (${history.length - 3})`}
                             </button>
                         )}
                     </div>
-                </div>
-                <div className={styles.sideCard}>
-                    <h4 className={styles.sideTitle}><Terminal size={14} /> Environment</h4>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
-                            <span style={{ opacity: 0.6 }}>SQL Dialect</span>
-                            <span style={{ fontWeight: 700 }}>MySQL → PG AST</span>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
-                            <span style={{ opacity: 0.6 }}>Execution Engine</span>
-                            <span style={{ fontWeight: 700 }}>PostgreSQL (Schema Isolated)</span>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
-                            <span style={{ opacity: 0.6 }}>Pool Driver</span>
-                            <span style={{ fontWeight: 700, color: 'var(--neon-green)' }}>pg.Pool Active</span>
-                        </div>
-                        {result?.metrics && (
-                            <>
-                                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
-                                    <span style={{ opacity: 0.6 }}>Plan / Exec Time</span>
-                                    <span style={{ fontWeight: 700 }}>
-                                        {result.metrics.planningTimeMs !== null ? `${result.metrics.planningTimeMs.toFixed(2)}ms` : '—'}
-                                        {' / '}
-                                        {result.metrics.executionTimeMs !== null ? `${result.metrics.executionTimeMs.toFixed(2)}ms` : result.executionTime}
-                                    </span>
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
-                                    <span style={{ opacity: 0.6 }}>8KB Buffer Cache</span>
-                                    <span style={{ fontWeight: 700 }}>
-                                        {result.metrics.bufferHitRate !== null
-                                            ? `${result.metrics.bufferHitRate}% (${result.metrics.sharedHitBlocks} hit / ${result.metrics.sharedReadBlocks} read)`
-                                            : '0 pages'}
-                                    </span>
-                                </div>
-                            </>
-                        )}
+
+                    <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.72rem', opacity: 0.7 }}>
+                        <span>PostgreSQL · AST Bridge</span>
+                        <span style={{ color: 'var(--neon-green)', fontWeight: 700 }}>pg.Pool Active</span>
                     </div>
                 </div>
             </div>

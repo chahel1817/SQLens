@@ -486,7 +486,7 @@ exports.seedDemo = async (req, res) => {
 };
 
 exports.runBenchmark = async (req, res) => {
-    const { query, mode = 'auto', iterations = 3 } = req.body;
+    const { query, mode = 'auto', iterations = 3, baselineSnapshot = null } = req.body;
     const { schemaName, id: userId } = req.user;
 
     if (!query || !query.trim()) {
@@ -525,23 +525,41 @@ exports.runBenchmark = async (req, res) => {
             iterations,
         });
 
-        const existingBaseline = mode === 'baseline'
+        const dbBaseline = mode === 'baseline'
             ? null
             : await benchmarkService.findBaselineForQuery(client, userId, fingerprint);
 
+        // Allow comparing a rewritten AFTER query against a pinned client BEFORE baseline
+        const clientBaseline = mode === 'compare' && baselineSnapshot && typeof baselineSnapshot.execMs === 'number'
+            ? {
+                execMs: Number(baselineSnapshot.execMs),
+                planMs: Number(baselineSnapshot.planMs || 0),
+                scanType: String(baselineSnapshot.scanType || 'Unknown'),
+                totalCost: Number(baselineSnapshot.totalCost || 0),
+                sharedHitBlocks: Number(baselineSnapshot.sharedHitBlocks || 0),
+                sharedReadBlocks: Number(baselineSnapshot.sharedReadBlocks || 0),
+                bufferHitPct: Number(baselineSnapshot.bufferHitPct ?? 100),
+                iterations: Number(baselineSnapshot.iterations || 3),
+                queryText: typeof baselineSnapshot.queryText === 'string' ? baselineSnapshot.queryText : undefined,
+            }
+            : null;
+
+        const existingBaseline = clientBaseline || dbBaseline;
+
         if (mode === 'baseline' || !existingBaseline) {
+            const snapshotWithQuery = { ...benchResult.snapshot, queryText: query.trim() };
             const saved = await benchmarkService.saveBaseline(client, {
                 userId,
                 fingerprint,
                 queryText: query.trim(),
-                snapshot: benchResult.snapshot,
+                snapshot: snapshotWithQuery,
             });
 
             return res.json({
                 mode: 'baseline',
                 id: saved.id,
                 fingerprint,
-                before: benchResult.snapshot,
+                before: snapshotWithQuery,
                 after: null,
                 comparison: null,
                 explainPlan: benchResult.explainPlan,
@@ -550,13 +568,14 @@ exports.runBenchmark = async (req, res) => {
             });
         }
 
-        const comparison = benchmarkService.computeComparison(existingBaseline, benchResult.snapshot);
+        const afterSnapshot = { ...benchResult.snapshot, queryText: query.trim() };
+        const comparison = benchmarkService.computeComparison(existingBaseline, afterSnapshot);
         const saved = await benchmarkService.saveComparison(client, {
             userId,
             fingerprint,
             queryText: query.trim(),
             before: existingBaseline,
-            after: benchResult.snapshot,
+            after: afterSnapshot,
             comparison,
         });
 
@@ -565,7 +584,7 @@ exports.runBenchmark = async (req, res) => {
             id: saved.id,
             fingerprint,
             before: existingBaseline,
-            after: benchResult.snapshot,
+            after: afterSnapshot,
             comparison,
             explainPlan: benchResult.explainPlan,
             metrics: benchResult.metrics,
