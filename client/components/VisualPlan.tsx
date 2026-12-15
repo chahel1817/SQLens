@@ -19,7 +19,9 @@ import {
     Maximize2,
     Minimize2,
     ZoomIn,
-    ZoomOut
+    ZoomOut,
+    ArrowRight,
+    Columns
 } from 'lucide-react';
 import styles from '../app/page.module.css';
 import { ExplainPlanNode, ExplainPlanWrapper } from './types';
@@ -55,6 +57,38 @@ function computeNodeMisestimation(planRows?: number, actualRows?: number) {
     return Math.round(ratio * 10) / 10;
 }
 
+function summarizePlanForDiff(plan: ExplainPlanWrapper[] | null | undefined) {
+    if (!plan || !plan[0]?.Plan) return null;
+    const wrapper = plan[0];
+    const root = wrapper.Plan;
+    const scans: string[] = [];
+    const joins: string[] = [];
+
+    const walk = (node: ExplainPlanNode) => {
+        if (!node) return;
+        const type = node['Node Type'] || '';
+        if (type.includes('Scan') && !scans.includes(type)) scans.push(type);
+        if (type.includes('Join') || type === 'Nested Loop') {
+            if (!joins.includes(type)) joins.push(type);
+        }
+        if (Array.isArray(node.Plans)) node.Plans.forEach(walk);
+    };
+    walk(root);
+
+    const hit = root['Shared Hit Blocks'] ?? 0;
+    const read = root['Shared Read Blocks'] ?? 0;
+    return {
+        primaryScan: scans[0] || root['Node Type'],
+        primaryJoin: joins[0] || 'None',
+        planRows: root['Plan Rows'] ?? 0,
+        actualRows: root['Actual Rows'] ?? root['Plan Rows'] ?? 0,
+        execMs: wrapper['Execution Time'] ?? root['Actual Total Time'] ?? 0,
+        cost: root['Total Cost'] ?? 0,
+        hit,
+        read,
+    };
+}
+
 interface PlanNodeProps {
     node: ExplainPlanNode;
     depth?: number;
@@ -80,13 +114,11 @@ const PlanNode: React.FC<PlanNodeProps> = ({ node, depth = 0, totalRootCost, tot
     const skewRatio = computeNodeMisestimation(planRows, actualRows);
     const children = node.Plans || [];
 
-    // Calculate percentages
     const costPercentage = totalRootCost > 0 ? Math.min((totalCost / totalRootCost) * 100, 100) : 0;
     const timePercentage = totalRootTime && totalRootTime > 0 && actualTotalTime !== undefined
         ? (actualTotalTime / totalRootTime) * 100
         : 0;
 
-    // Choose icon based on node type
     const getIcon = () => {
         if (nodeType.includes('Scan')) return <Search size={16} />;
         if (nodeType.includes('Join')) return <GitMerge size={16} />;
@@ -98,7 +130,6 @@ const PlanNode: React.FC<PlanNodeProps> = ({ node, depth = 0, totalRootCost, tot
         return <Zap size={16} />;
     };
 
-    // Determine color/severity based on percentages
     const getNodeVariant = () => {
         if (costPercentage > 40 || timePercentage > 40) return styles.nodeCritical;
         if (costPercentage > 15 || timePercentage > 15) return styles.nodeWarning;
@@ -106,7 +137,7 @@ const PlanNode: React.FC<PlanNodeProps> = ({ node, depth = 0, totalRootCost, tot
     };
 
     return (
-        <div className={styles.planNodeWrapper} style={{ marginLeft: depth > 0 ? 32 : 0 }}>
+        <div className={styles.planNodeWrapper} style={{ marginLeft: depth > 0 ? 28 : 0 }}>
             {depth > 0 && <div className={styles.nodeConnector} />}
 
             <div className={`${styles.planNode} ${getNodeVariant()}`}>
@@ -164,8 +195,10 @@ const PlanNode: React.FC<PlanNodeProps> = ({ node, depth = 0, totalRootCost, tot
 
                 <div className={styles.nodeGrid}>
                     <div className={styles.gridItem}>
-                        <div className={styles.gridLabel}>Rows</div>
-                        <div className={styles.gridValue}>{actualRows ?? planRows ?? 0}</div>
+                        <div className={styles.gridLabel}>Rows (Est / Act)</div>
+                        <div className={styles.gridValue}>
+                            {planRows ?? 0} / {actualRows ?? planRows ?? 0}
+                        </div>
                     </div>
                     <div className={styles.gridItem}>
                         <div className={styles.gridLabel}>Total Cost</div>
@@ -230,9 +263,18 @@ const PlanNode: React.FC<PlanNodeProps> = ({ node, depth = 0, totalRootCost, tot
     );
 };
 
-const VisualPlan: React.FC<{ plan: ExplainPlanWrapper[] | null }> = ({ plan }) => {
+interface VisualPlanProps {
+    plan: ExplainPlanWrapper[] | null;
+    beforePlan?: ExplainPlanWrapper[] | null;
+    afterPlan?: ExplainPlanWrapper[] | null;
+}
+
+const VisualPlan: React.FC<VisualPlanProps> = ({ plan, beforePlan, afterPlan }) => {
     const [isMaximized, setIsMaximized] = useState(false);
     const [zoom, setZoom] = useState(1);
+    const [compareTrees, setCompareTrees] = useState(false);
+
+    const hasComparePlans = Boolean(beforePlan?.[0]?.Plan && afterPlan?.[0]?.Plan);
 
     useEffect(() => {
         if (!isMaximized) return;
@@ -253,7 +295,8 @@ const VisualPlan: React.FC<{ plan: ExplainPlanWrapper[] | null }> = ({ plan }) =
         };
     }, [isMaximized]);
 
-    if (!plan || !plan[0] || !plan[0].Plan) {
+    const activePlan = plan || afterPlan || beforePlan || null;
+    if (!activePlan || !activePlan[0] || !activePlan[0].Plan) {
         return (
             <div className={styles.emptyPlan}>
                 <Database size={40} opacity={0.2} />
@@ -262,7 +305,7 @@ const VisualPlan: React.FC<{ plan: ExplainPlanWrapper[] | null }> = ({ plan }) =
         );
     }
 
-    const wrapper = plan[0];
+    const wrapper = activePlan[0];
     const rootNode = wrapper.Plan;
     const totalCost = rootNode['Total Cost'];
     const totalTime = wrapper['Execution Time'] ?? rootNode['Actual Total Time'];
@@ -272,9 +315,14 @@ const VisualPlan: React.FC<{ plan: ExplainPlanWrapper[] | null }> = ({ plan }) =
     const totalBlocks = sharedHit + sharedRead;
     const bufferRatio = totalBlocks > 0 ? Math.round((sharedHit / totalBlocks) * 100) : null;
 
+    const oldSummary = hasComparePlans ? summarizePlanForDiff(beforePlan) : null;
+    const newSummary = hasComparePlans ? summarizePlanForDiff(afterPlan) : null;
+
     const adjustZoom = (delta: number) => {
         setZoom((prev) => Math.min(1.25, Math.max(0.55, Math.round((prev + delta) * 100) / 100)));
     };
+
+    const showSideBySide = compareTrees && hasComparePlans && beforePlan && afterPlan;
 
     return (
         <div className={isMaximized ? styles.visualPlanMaximized : styles.visualPlanContainer}>
@@ -282,53 +330,63 @@ const VisualPlan: React.FC<{ plan: ExplainPlanWrapper[] | null }> = ({ plan }) =
                 <div className={styles.headerLeft}>
                     <div className={styles.headerTitle}>
                         <Activity size={18} color="var(--brand-pink)" />
-                        <h3>Query Insights Tree</h3>
+                        <h3>{showSideBySide ? 'Side-by-Side Execution Plan Comparison' : 'Query Insights Tree'}</h3>
                     </div>
-                    <p>Interactive tree representing the engine&apos;s execution path and 8KB buffer I/O.</p>
+                    <p>
+                        {showSideBySide
+                            ? 'Compare operators, estimated vs. actual rows, 8KB buffers, and costs.'
+                            : 'Interactive tree representing the engine&apos;s execution path and 8KB buffer I/O.'}
+                    </p>
                 </div>
                 <div className={styles.headerStats} style={{ flexWrap: 'wrap', alignItems: 'center' }}>
-                    <div className={styles.headerStatBox}>
-                        <span>Total Cost</span>
-                        <strong>{totalCost}</strong>
-                    </div>
-                    {planningTime !== undefined && (
-                        <div className={styles.headerStatBox}>
-                            <span>Planning</span>
-                            <strong>{planningTime.toFixed(2)}ms</strong>
-                        </div>
+                    {!showSideBySide && (
+                        <>
+                            <div className={styles.headerStatBox}>
+                                <span>Total Cost</span>
+                                <strong>{totalCost}</strong>
+                            </div>
+                            {planningTime !== undefined && (
+                                <div className={styles.headerStatBox}>
+                                    <span>Planning</span>
+                                    <strong>{planningTime.toFixed(2)}ms</strong>
+                                </div>
+                            )}
+                            {totalTime !== undefined && (
+                                <div className={styles.headerStatBox}>
+                                    <span>Execution</span>
+                                    <strong>{totalTime.toFixed(2)}ms</strong>
+                                </div>
+                            )}
+                            {bufferRatio !== null && (
+                                <div className={styles.headerStatBox}>
+                                    <span>Buffer Cache</span>
+                                    <strong>{bufferRatio}% ({sharedHit}/{totalBlocks})</strong>
+                                </div>
+                            )}
+                        </>
                     )}
-                    {totalTime !== undefined && (
-                        <div className={styles.headerStatBox}>
-                            <span>Execution</span>
-                            <strong>{totalTime.toFixed(2)}ms</strong>
-                        </div>
-                    )}
-                    {bufferRatio !== null && (
-                        <div className={styles.headerStatBox}>
-                            <span>Buffer Cache</span>
-                            <strong>{bufferRatio}% ({sharedHit}/{totalBlocks})</strong>
-                        </div>
+
+                    {hasComparePlans && (
+                        <button
+                            type="button"
+                            className={styles.planActionBtn}
+                            onClick={() => setCompareTrees(!compareTrees)}
+                            style={compareTrees ? { borderColor: '#00E4FF', color: '#00E4FF' } : undefined}
+                        >
+                            <Columns size={14} />
+                            {compareTrees ? 'Single Plan' : 'Compare Old vs New'}
+                        </button>
                     )}
 
                     {isMaximized && (
                         <div className={styles.planZoomBar}>
-                            <button
-                                type="button"
-                                className={styles.planZoomBtn}
-                                onClick={() => adjustZoom(-0.1)}
-                                title="Zoom out"
-                            >
+                            <button type="button" className={styles.planZoomBtn} onClick={() => adjustZoom(-0.1)} title="Zoom out">
                                 <ZoomOut size={14} />
                             </button>
                             <span style={{ minWidth: 40, textAlign: 'center', fontWeight: 700 }}>
                                 {Math.round(zoom * 100)}%
                             </span>
-                            <button
-                                type="button"
-                                className={styles.planZoomBtn}
-                                onClick={() => adjustZoom(0.1)}
-                                title="Zoom in"
-                            >
+                            <button type="button" className={styles.planZoomBtn} onClick={() => adjustZoom(0.1)} title="Zoom in">
                                 <ZoomIn size={14} />
                             </button>
                             <button
@@ -362,17 +420,81 @@ const VisualPlan: React.FC<{ plan: ExplainPlanWrapper[] | null }> = ({ plan }) =
                 </div>
             </div>
 
-            <div className={styles.planTreeScroll} style={isMaximized ? { padding: '28px 40px' } : undefined}>
+            {showSideBySide && oldSummary && newSummary && (
                 <div
-                    className={styles.planTree}
-                    style={isMaximized && zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'top left' } : undefined}
+                    style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 12,
+                        padding: '10px 20px',
+                        borderBottom: '1px solid var(--border)',
+                        background: 'rgba(0, 228, 255, 0.04)',
+                        fontSize: '0.75rem',
+                    }}
                 >
-                    <PlanNode
-                        node={rootNode}
-                        totalRootCost={totalCost}
-                        totalRootTime={totalTime}
-                    />
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <strong>Scan:</strong> {oldSummary.primaryScan} <ArrowRight size={11} /> <strong style={{ color: '#22C55E' }}>{newSummary.primaryScan}</strong>
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <strong>Join:</strong> {oldSummary.primaryJoin} <ArrowRight size={11} /> <strong style={{ color: '#60A5FA' }}>{newSummary.primaryJoin}</strong>
+                    </span>
+                    <span>
+                        <strong>Exec:</strong> {oldSummary.execMs.toFixed(2)}ms → <strong style={{ color: '#22C55E' }}>{newSummary.execMs.toFixed(2)}ms</strong>
+                    </span>
+                    <span>
+                        <strong>Cost:</strong> {oldSummary.cost} → <strong>{newSummary.cost}</strong>
+                    </span>
+                    <span>
+                        <strong>Buffers (Hit/Read):</strong> {oldSummary.hit}/{oldSummary.read} → <strong>{newSummary.hit}/{newSummary.read}</strong>
+                    </span>
                 </div>
+            )}
+
+            <div className={styles.planTreeScroll} style={isMaximized ? { padding: '28px 40px' } : undefined}>
+                {showSideBySide && beforePlan && afterPlan ? (
+                    <div
+                        style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
+                            gap: 20,
+                            transform: isMaximized && zoom !== 1 ? `scale(${zoom})` : undefined,
+                            transformOrigin: 'top left',
+                        }}
+                    >
+                        <div style={{ border: '1px solid rgba(245, 158, 11, 0.35)', borderRadius: 12, padding: 14, background: 'rgba(245, 158, 11, 0.03)' }}>
+                            <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#F59E0B', textTransform: 'uppercase', marginBottom: 12 }}>
+                                BEFORE (Old Plan) · {oldSummary?.execMs.toFixed(2)}ms · Cost {oldSummary?.cost}
+                            </div>
+                            <PlanNode
+                                node={beforePlan[0].Plan}
+                                totalRootCost={beforePlan[0].Plan['Total Cost']}
+                                totalRootTime={beforePlan[0]['Execution Time'] ?? beforePlan[0].Plan['Actual Total Time']}
+                            />
+                        </div>
+
+                        <div style={{ border: '1px solid rgba(34, 197, 94, 0.4)', borderRadius: 12, padding: 14, background: 'rgba(34, 197, 94, 0.03)' }}>
+                            <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#22C55E', textTransform: 'uppercase', marginBottom: 12 }}>
+                                AFTER (New Plan) · {newSummary?.execMs.toFixed(2)}ms · Cost {newSummary?.cost}
+                            </div>
+                            <PlanNode
+                                node={afterPlan[0].Plan}
+                                totalRootCost={afterPlan[0].Plan['Total Cost']}
+                                totalRootTime={afterPlan[0]['Execution Time'] ?? afterPlan[0].Plan['Actual Total Time']}
+                            />
+                        </div>
+                    </div>
+                ) : (
+                    <div
+                        className={styles.planTree}
+                        style={isMaximized && zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'top left' } : undefined}
+                    >
+                        <PlanNode
+                            node={rootNode}
+                            totalRootCost={totalCost}
+                            totalRootTime={totalTime}
+                        />
+                    </div>
+                )}
             </div>
         </div>
     );

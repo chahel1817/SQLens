@@ -130,6 +130,8 @@ export type BenchmarkResult = {
     before: BenchmarkSnapshot;
     after: BenchmarkSnapshot | null;
     comparison: BenchmarkComparisonDelta | null;
+    beforePlan?: ExplainPlanWrapper[] | null;
+    afterPlan?: ExplainPlanWrapper[] | null;
 };
 
 export type BenchmarkHistoryRow = {

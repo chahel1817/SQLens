@@ -595,6 +595,8 @@ exports.runBenchmark = async (req, res) => {
                 before: snapshotWithQuery,
                 after: null,
                 comparison: null,
+                beforePlan: benchResult.explainPlan,
+                afterPlan: null,
                 explainPlan: benchResult.explainPlan,
                 metrics: benchResult.metrics,
                 pipeline,
@@ -619,6 +621,7 @@ exports.runBenchmark = async (req, res) => {
             before: existingBaseline,
             after: afterSnapshot,
             comparison,
+            afterPlan: benchResult.explainPlan,
             explainPlan: benchResult.explainPlan,
             metrics: benchResult.metrics,
             pipeline,
@@ -703,6 +706,8 @@ exports.compareQueries = async (req, res) => {
             before,
             after,
             comparison,
+            beforePlan: benchA.explainPlan,
+            afterPlan: benchB.explainPlan,
         });
     } catch (error) {
         console.error('Compare Queries Error:', error.message);

@@ -324,6 +324,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                     onCompareTwo={onCompareTwo}
                                     onRunBenchmark={(mode) => onRunBenchmark(mode)}
                                     onApplyIndexAndCompare={onApplyIndexAndCompare}
+                                    onInspectPlans={() => setActiveResultTab('plan')}
                                 />
                             </>
                         )}
@@ -334,8 +335,12 @@ const Workbench: React.FC<WorkbenchProps> = ({
 
                         {activeResultTab === 'plan' && (
                             <div className={styles.planView}>
-                                {result?.explainPlan ? (
-                                    <VisualPlan plan={result.explainPlan} />
+                                {(result?.explainPlan || activeBenchmark?.afterPlan || activeBenchmark?.beforePlan) ? (
+                                    <VisualPlan
+                                        plan={result?.explainPlan || activeBenchmark?.afterPlan || activeBenchmark?.beforePlan || null}
+                                        beforePlan={activeBenchmark?.beforePlan || null}
+                                        afterPlan={activeBenchmark?.afterPlan || null}
+                                    />
                                 ) : (
                                     <div className={styles.emptyStateContainer}>
                                         <p>No execution plan available for this query.</p>

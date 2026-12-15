@@ -28,6 +28,7 @@ interface BenchmarkComparisonProps {
     onCompareTwo: (queryA: string, queryB: string) => void;
     onRunBenchmark: (mode: 'baseline' | 'compare') => void;
     onApplyIndexAndCompare: (indexSql: string, queryToCompare: string) => void;
+    onInspectPlans?: () => void;
 }
 
 const COMPARE_PRESETS = [
@@ -83,6 +84,7 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
     onCompareTwo,
     onRunBenchmark,
     onApplyIndexAndCompare,
+    onInspectPlans,
 }) => {
     const [compareMode, setCompareMode] = useState<'two-queries' | 'index-change'>('two-queries');
 
@@ -409,8 +411,26 @@ const BenchmarkComparison: React.FC<BenchmarkComparisonProps> = ({
                             <HardDrive size={13} color="#00E4FF" />
                             {comparison.cacheComparability}
                         </span>
-                        <span style={{ fontWeight: 700, color: 'var(--text-main)' }}>
-                            8KB Pages: {comparison.beforePages} → {comparison.afterPages}
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, fontWeight: 700, color: 'var(--text-main)' }}>
+                            <span>8KB Pages: {comparison.beforePages} → {comparison.afterPages}</span>
+                            {benchmark?.beforePlan && benchmark?.afterPlan && onInspectPlans && (
+                                <button
+                                    type="button"
+                                    onClick={onInspectPlans}
+                                    style={{
+                                        background: 'rgba(0, 228, 255, 0.12)',
+                                        border: '1px solid rgba(0, 228, 255, 0.35)',
+                                        color: '#00E4FF',
+                                        borderRadius: 7,
+                                        padding: '4px 10px',
+                                        fontSize: '0.72rem',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    Side-by-Side Execution Plans →
+                                </button>
+                            )}
                         </span>
                     </div>
                 </>

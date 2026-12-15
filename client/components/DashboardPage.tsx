@@ -447,14 +447,16 @@ export default function DashboardPage() {
 
       if (!res.ok) throw new Error(data.error || 'Benchmark failed');
 
-      setActiveBenchmark({
+      setActiveBenchmark((prev) => ({
         mode: data.mode,
         id: data.id,
         fingerprint: data.fingerprint,
         before: data.before,
         after: data.after,
         comparison: data.comparison,
-      });
+        beforePlan: data.beforePlan || (data.mode === 'compare' ? prev?.beforePlan : null) || null,
+        afterPlan: data.afterPlan || null,
+      }));
 
       if (data.explainPlan) {
         setResult((prev) => ({
@@ -526,6 +528,8 @@ export default function DashboardPage() {
         before: cmpData.before,
         after: cmpData.after,
         comparison: cmpData.comparison,
+        beforePlan: baseData.beforePlan || null,
+        afterPlan: cmpData.afterPlan || null,
       });
 
       void fetchSchema(token);
@@ -563,14 +567,16 @@ export default function DashboardPage() {
 
       if (!res.ok) throw new Error(data.error || 'Comparison failed');
 
-      setActiveBenchmark({
+      setActiveBenchmark((prev) => ({
         mode: data.mode,
         id: data.id,
         fingerprint: data.fingerprint,
         before: data.before,
         after: data.after,
         comparison: data.comparison,
-      });
+        beforePlan: data.beforePlan || (data.mode === 'compare' ? prev?.beforePlan : null) || null,
+        afterPlan: data.afterPlan || null,
+      }));
 
       void fetchBenchmarks(token);
     } catch (err: unknown) {
