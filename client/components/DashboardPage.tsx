@@ -29,7 +29,8 @@ import {
   AiResult,
   SchemaOverview,
   BenchmarkResult,
-  BenchmarkHistoryRow
+  BenchmarkHistoryRow,
+  RiskAssessment
 } from './types';
 
 const TEMPLATES = [
@@ -173,6 +174,11 @@ export default function DashboardPage() {
   );
   const [isAiOptimizingCompare, setIsAiOptimizingCompare] = useState(false);
   const [compareAiNote, setCompareAiNote] = useState<string | null>(null);
+  const [readOnlyMode, setReadOnlyMode] = useState(false);
+  const [pendingConfirmation, setPendingConfirmation] = useState<{
+    query: string;
+    riskAssessment: RiskAssessment;
+  } | null>(null);
 
   const editorRef = useRef<MonacoEditor | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
@@ -182,6 +188,9 @@ export default function DashboardPage() {
   useEffect(() => {
     const savedQuery = sessionStorage.getItem('sqlens_query');
     if (savedQuery) setQuery(savedQuery);
+
+    const savedReadOnly = sessionStorage.getItem('sqlens_readonly');
+    if (savedReadOnly === 'true') setReadOnlyMode(true);
 
     const savedTab = sessionStorage.getItem('sqlens_tab');
     if (savedTab === 'queries' || savedTab === 'performance' || savedTab === 'logs' || savedTab === 'dashboard') {
@@ -315,8 +324,7 @@ export default function DashboardPage() {
     setShowThemeMenu(false);
   };
 
-  const handleRun = useCallback(async () => {
-    const finalQuery = editorRef.current ? editorRef.current.getValue() : query;
+  const executeQueryWithPolicy = useCallback(async (finalQuery: string, confirmDestructive = false) => {
     if (!finalQuery.trim() || isExecuting || !token) return;
 
     setIsExecuting(true);
@@ -330,7 +338,11 @@ export default function DashboardPage() {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ query: finalQuery }),
+        body: JSON.stringify({
+          query: finalQuery,
+          readOnly: readOnlyMode,
+          confirmDestructive,
+        }),
       });
       const data = await res.json();
 
@@ -340,7 +352,16 @@ export default function DashboardPage() {
         return;
       }
 
+      if (res.status === 409 && data.requiresConfirmation && data.riskAssessment) {
+        setPendingConfirmation({
+          query: finalQuery,
+          riskAssessment: data.riskAssessment,
+        });
+        return;
+      }
+
       if (!res.ok) throw new Error(data.error || 'Query execution failed');
+      setPendingConfirmation(null);
       setResult(data);
       sessionStorage.setItem('sqlens_result', JSON.stringify(data));
       if (data.benchmark) {
@@ -355,7 +376,7 @@ export default function DashboardPage() {
         setCompareAiNote(null);
       }
 
-      if (/^\s*(CREATE|DROP|ALTER|INSERT|ANALYZE)\b/i.test(finalQuery)) {
+      if (/^\s*(CREATE|DROP|ALTER|INSERT|UPDATE|DELETE|TRUNCATE|ANALYZE)\b/i.test(finalQuery)) {
         void fetchSchema(token);
       }
 
@@ -371,7 +392,31 @@ export default function DashboardPage() {
     } finally {
       setIsExecuting(false);
     }
-  }, [query, token, isExecuting, router, fetchSchema]);
+  }, [isExecuting, token, readOnlyMode, router, fetchSchema]);
+
+  const handleRun = useCallback(async () => {
+    const finalQuery = editorRef.current ? editorRef.current.getValue() : query;
+    await executeQueryWithPolicy(finalQuery, false);
+  }, [query, executeQueryWithPolicy]);
+
+  const handleToggleReadOnly = useCallback(() => {
+    setReadOnlyMode(prev => {
+      const next = !prev;
+      sessionStorage.setItem('sqlens_readonly', String(next));
+      return next;
+    });
+  }, []);
+
+  const handleConfirmDestructive = useCallback(() => {
+    if (!pendingConfirmation) return;
+    const confirmedSql = pendingConfirmation.query;
+    setPendingConfirmation(null);
+    void executeQueryWithPolicy(confirmedSql, true);
+  }, [pendingConfirmation, executeQueryWithPolicy]);
+
+  const handleCancelDestructive = useCallback(() => {
+    setPendingConfirmation(null);
+  }, []);
 
   const handleLogout = () => {
     clearClientSession();
@@ -678,7 +723,7 @@ export default function DashboardPage() {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`
           },
-          body: JSON.stringify({ query: fix }),
+          body: JSON.stringify({ query: fix, readOnly: readOnlyMode }),
         });
         const data = await res.json();
 
@@ -830,6 +875,11 @@ export default function DashboardPage() {
             onAiOptimizeCompare={(qA) => { void handleAiOptimizeCompare(qA); }}
             isAiOptimizingCompare={isAiOptimizingCompare}
             compareAiNote={compareAiNote}
+            readOnlyMode={readOnlyMode}
+            onToggleReadOnly={handleToggleReadOnly}
+            pendingConfirmation={pendingConfirmation}
+            onConfirmDestructive={handleConfirmDestructive}
+            onCancelDestructive={handleCancelDestructive}
             renderSuggestions={() => (
               <InsightPanel
                 suggestions={result?.suggestions || []}

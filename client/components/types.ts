@@ -201,6 +201,41 @@ export type IndexAdvisorReport = {
     unusedIndexes: UnusedIndexWarning[];
 };
 
+export type RiskSeverity = 'Low' | 'Medium' | 'High' | 'Critical';
+
+export type RiskFinding = {
+    code: string;
+    severity: RiskSeverity;
+    title: string;
+    detail: string;
+};
+
+export type AffectedTableInfo = {
+    name: string;
+    approxRows: number | null;
+};
+
+export type ExecutionPolicy = {
+    explainMode: 'analyze-buffers' | 'plan-only' | 'none';
+    sideEffectingFunctions: string[];
+    hasDataModifyingCte: boolean;
+    reason: string;
+};
+
+export type RiskAssessment = {
+    riskLevel: RiskSeverity;
+    statementCount: number;
+    isMultiStatement: boolean;
+    statementTypes: string[];
+    affectedTables: AffectedTableInfo[];
+    findings: RiskFinding[];
+    isDestructive: boolean;
+    requiresConfirmation: boolean;
+    readOnlyAllowed: boolean;
+    readOnlyBlockReason: string | null;
+    executionPolicy: ExecutionPolicy;
+};
+
 export type QueryResult = {
     results: Record<string, unknown>[];
     rowCount: number | null;
@@ -211,6 +246,7 @@ export type QueryResult = {
     benchmark?: BenchmarkResult | null;
     optimizedProposal?: OptimizedProposal | null;
     indexAdvisor?: IndexAdvisorReport | null;
+    riskAssessment?: RiskAssessment | null;
     suggestions: Suggestion[];
 };
 

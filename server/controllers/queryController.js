@@ -4,6 +4,7 @@ const MySQLTranslator = require('../services/mysqlTranslator');
 const quotaService = require('../services/quotaService');
 const benchmarkService = require('../services/benchmarkService');
 const indexAdvisorService = require('../services/indexAdvisorService');
+const querySafetyService = require('../services/querySafetyService');
 
 const STATEMENT_TIMEOUT_MS = 8000;
 
@@ -40,6 +41,25 @@ function assertSafeSchemaName(name) {
         throw new Error('Invalid sandbox schema identifier.');
     }
     return name.toLowerCase();
+}
+
+async function getTableRowEstimates(executor, safeSchema) {
+    const map = new Map();
+    try {
+        const res = await executor.query(
+            `SELECT c.relname AS table_name, GREATEST(c.reltuples, 0)::bigint AS approx_rows
+             FROM pg_class c
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = $1 AND c.relkind IN ('r', 'p')`,
+            [safeSchema]
+        );
+        for (const row of res.rows) {
+            map.set(String(row.table_name).toLowerCase(), Number(row.approx_rows) || 0);
+        }
+    } catch (_) {
+        // Non-fatal fallback: empty estimates map
+    }
+    return map;
 }
 
 async function recordQueryHistory(executor, { userId, query, executionTime, metrics, fingerprint, primaryScanType, totalCost }) {
@@ -85,8 +105,39 @@ async function recordQueryHistory(executor, { userId, query, executionTime, metr
     }
 }
 
-exports.runQuery = async (req, res) => {
+exports.inspectQuery = async (req, res) => {
     const { query } = req.body;
+    const { schemaName } = req.user;
+
+    if (!query || !query.trim()) {
+        return res.status(400).json({ error: 'Query is required' });
+    }
+
+    let safeSchema;
+    try {
+        safeSchema = assertSafeSchemaName(schemaName);
+    } catch (err) {
+        return res.status(403).json({ error: err.message });
+    }
+
+    const translator = new MySQLTranslator(safeSchema);
+    try {
+        let translated = {};
+        try {
+            translated = translator.translate(query);
+        } catch (_) {
+            translated = {};
+        }
+        const tableRowMap = await getTableRowEstimates(db.pool, safeSchema);
+        const riskAssessment = querySafetyService.assessQueryRisk(query, translated, tableRowMap);
+        return res.json({ riskAssessment });
+    } catch (err) {
+        return res.status(400).json({ error: err.message || 'Failed to inspect query' });
+    }
+};
+
+exports.runQuery = async (req, res) => {
+    const { query, confirmDestructive = false, readOnly = false } = req.body;
     const { schemaName, id: userId } = req.user;
 
     if (!query || !query.trim()) {
@@ -110,6 +161,26 @@ exports.runQuery = async (req, res) => {
         // 1. Translate MySQL → PostgreSQL
         const translated = translator.translate(query);
         const pipeline = buildPipelinePayload(query, translated);
+
+        // 1b. Pre-execution security & risk validation
+        const tableRowMap = await getTableRowEstimates(client, safeSchema);
+        const riskAssessment = querySafetyService.assessQueryRisk(query, translated, tableRowMap);
+
+        if (readOnly && !riskAssessment.readOnlyAllowed) {
+            return res.status(422).json({
+                error: riskAssessment.readOnlyBlockReason || 'Blocked by Read-Only Mode.',
+                readOnlyBlocked: true,
+                riskAssessment,
+            });
+        }
+
+        if (riskAssessment.requiresConfirmation && !confirmDestructive) {
+            return res.status(409).json({
+                error: 'Confirmation required before executing destructive or multi-statement SQL.',
+                requiresConfirmation: true,
+                riskAssessment,
+            });
+        }
 
         // 2. Run RULE-BASED analysis on raw MySQL
         const querySuggestions = optimizer.analyzeQuery(query);
@@ -153,6 +224,7 @@ exports.runQuery = async (req, res) => {
                 explainPlan: null,
                 metrics: null,
                 pipeline,
+                riskAssessment,
                 suggestions: querySuggestions
             });
         }
@@ -178,6 +250,7 @@ exports.runQuery = async (req, res) => {
                 explainPlan: null,
                 metrics: null,
                 pipeline,
+                riskAssessment,
                 suggestions: querySuggestions
             });
         }
@@ -187,6 +260,9 @@ exports.runQuery = async (req, res) => {
         inTransaction = true;
         await client.query(`SET LOCAL search_path TO ${safeSchema}`);
         await client.query(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`);
+        if (readOnly) {
+            await client.query('SET LOCAL transaction_read_only = on');
+        }
 
         const startTime = Date.now();
         const result = await client.query(translated.pgQuery);
@@ -195,18 +271,15 @@ exports.runQuery = async (req, res) => {
         let explainPlan = null;
         let planSuggestions = [];
 
-        // 6. EXPLAIN for SELECTs, WITH (CTEs), and mutations
-        const isExplainable = /^\s*(SELECT|WITH|INSERT|UPDATE|DELETE)/i.test(query);
+        // 6. Safe EXPLAIN policy: never run EXPLAIN ANALYZE on mutations, data-modifying CTEs, or side-effecting functions
+        const explainMode = riskAssessment.executionPolicy?.explainMode || 'none';
 
-        if (isExplainable) {
+        if (explainMode === 'analyze-buffers' || explainMode === 'plan-only') {
             await client.query('SAVEPOINT sqlens_explain');
             try {
-                // Mutations use EXPLAIN without ANALYZE so rows are never modified twice.
-                // Read queries use EXPLAIN (ANALYZE, BUFFERS) for real buffer cache & timing metrics.
-                const isMutation = /^\s*(INSERT|UPDATE|DELETE)/i.test(query);
-                const explainCommand = isMutation
-                    ? 'EXPLAIN (FORMAT JSON)'
-                    : 'EXPLAIN (FORMAT JSON, ANALYZE, BUFFERS)';
+                const explainCommand = explainMode === 'analyze-buffers'
+                    ? 'EXPLAIN (FORMAT JSON, ANALYZE, BUFFERS)'
+                    : 'EXPLAIN (FORMAT JSON)';
 
                 const explainResult = await client.query(`${explainCommand} ${translated.pgQuery}`);
                 explainPlan = explainResult.rows[0]['QUERY PLAN'];
@@ -221,7 +294,7 @@ exports.runQuery = async (req, res) => {
         const planMetrics = optimizer.extractPlanMetrics(explainPlan);
         const allSuggestions = [...querySuggestions, ...planSuggestions];
 
-        const isReadExplain = /^\s*(SELECT|WITH)\b/i.test(query) && Array.isArray(explainPlan);
+        const isReadExplain = explainMode === 'analyze-buffers' && Array.isArray(explainPlan);
         const fingerprint = benchmarkService.computeFingerprint(query);
         const primaryScanType = isReadExplain
             ? benchmarkService.extractPrimaryScanType(explainPlan, planMetrics)
@@ -310,6 +383,7 @@ exports.runQuery = async (req, res) => {
             benchmark,
             optimizedProposal,
             indexAdvisor,
+            riskAssessment,
             suggestions: allSuggestions
         });
 

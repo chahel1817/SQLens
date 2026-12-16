@@ -13,10 +13,14 @@ import {
     GitBranch,
     Gauge,
     AlertTriangle,
-    CheckCircle2
+    CheckCircle2,
+    ShieldAlert,
+    Lock,
+    Unlock,
+    X
 } from 'lucide-react';
 import styles from '../app/page.module.css';
-import { BenchmarkHistoryRow, BenchmarkResult, QueryResult, SchemaOverview } from './types';
+import { BenchmarkHistoryRow, BenchmarkResult, QueryResult, RiskAssessment, RiskSeverity, SchemaOverview } from './types';
 import VisualPlan from './VisualPlan';
 import PipelineView from './PipelineView';
 import SchemaExplorer from './SchemaExplorer';
@@ -80,6 +84,24 @@ interface WorkbenchProps {
     onAiOptimizeCompare: (queryA: string) => void;
     isAiOptimizingCompare: boolean;
     compareAiNote: string | null;
+    readOnlyMode: boolean;
+    onToggleReadOnly: () => void;
+    pendingConfirmation: { query: string; riskAssessment: RiskAssessment } | null;
+    onConfirmDestructive: () => void;
+    onCancelDestructive: () => void;
+}
+
+function getRiskColors(level: RiskSeverity) {
+    switch (level) {
+        case 'Critical':
+            return { color: '#FCA5A5', bg: 'rgba(239, 68, 68, 0.14)', border: 'rgba(239, 68, 68, 0.4)' };
+        case 'High':
+            return { color: '#FDBA74', bg: 'rgba(249, 115, 22, 0.14)', border: 'rgba(249, 115, 22, 0.4)' };
+        case 'Medium':
+            return { color: '#FCD34D', bg: 'rgba(245, 158, 11, 0.12)', border: 'rgba(245, 158, 11, 0.35)' };
+        default:
+            return { color: '#4ADE80', bg: 'rgba(34, 197, 94, 0.1)', border: 'rgba(34, 197, 94, 0.28)' };
+    }
 }
 
 const Workbench: React.FC<WorkbenchProps> = ({
@@ -120,7 +142,12 @@ const Workbench: React.FC<WorkbenchProps> = ({
     onApplyIndexAndCompare,
     onAiOptimizeCompare,
     isAiOptimizingCompare,
-    compareAiNote
+    compareAiNote,
+    readOnlyMode,
+    onToggleReadOnly,
+    pendingConfirmation,
+    onConfirmDestructive,
+    onCancelDestructive
 }) => {
     const handleRunClick = useCallback(async () => {
         const finalQuery = editorRef.current ? editorRef.current.getValue() : query;
@@ -300,18 +327,48 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                 </span>
                             )}
                         </div>
-                        <button
-                            className={`${styles.runBtn} ${isExecuting ? styles.btnLoading : ''}`}
-                            onClick={handleRunClick}
-                            disabled={isExecuting}
-                        >
-                            {isExecuting ? (
-                                <div className={styles.spin}><Terminal size={15} /></div>
-                            ) : (
-                                <Play size={15} fill="currentColor" />
-                            )}
-                            Run Query <span className={styles.kbd}>⌘↵</span>
-                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <button
+                                type="button"
+                                onClick={onToggleReadOnly}
+                                title={readOnlyMode
+                                    ? 'Read-Only Mode ON: blocks writes, DDL, multi-statements, and side-effecting functions'
+                                    : 'Enable Read-Only Mode to block all mutations and destructive SQL'}
+                                style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                    padding: '7px 12px',
+                                    borderRadius: 10,
+                                    fontSize: '0.78rem',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    transition: 'all 0.2s',
+                                    border: readOnlyMode
+                                        ? '1px solid rgba(56, 189, 248, 0.5)'
+                                        : '1px solid var(--border)',
+                                    background: readOnlyMode
+                                        ? 'rgba(56, 189, 248, 0.14)'
+                                        : 'rgba(255, 255, 255, 0.03)',
+                                    color: readOnlyMode ? '#38BDF8' : 'var(--text-secondary)',
+                                }}
+                            >
+                                {readOnlyMode ? <Lock size={13} /> : <Unlock size={13} />}
+                                {readOnlyMode ? 'Read-Only ON' : 'Read-Only'}
+                            </button>
+                            <button
+                                className={`${styles.runBtn} ${isExecuting ? styles.btnLoading : ''}`}
+                                onClick={handleRunClick}
+                                disabled={isExecuting}
+                            >
+                                {isExecuting ? (
+                                    <div className={styles.spin}><Terminal size={15} /></div>
+                                ) : (
+                                    <Play size={15} fill="currentColor" />
+                                )}
+                                Run Query <span className={styles.kbd}>⌘↵</span>
+                            </button>
+                        </div>
                     </div>
                     <div className={styles.monacoWrap}>
                         <Editor
@@ -404,6 +461,64 @@ const Workbench: React.FC<WorkbenchProps> = ({
                     <div className={styles.tabContent}>
                         {activeResultTab === 'results' && (
                             <div className={styles.tableWrapper}>
+                                {!error && result?.riskAssessment && (result.riskAssessment.findings.length > 0 || result.riskAssessment.executionPolicy.explainMode === 'plan-only') && (() => {
+                                    const ra = result.riskAssessment;
+                                    const palette = getRiskColors(ra.riskLevel);
+                                    return (
+                                        <div
+                                            style={{
+                                                marginBottom: 12,
+                                                padding: '10px 14px',
+                                                borderRadius: 10,
+                                                background: palette.bg,
+                                                border: `1px solid ${palette.border}`,
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: 6,
+                                                fontSize: '0.78rem',
+                                            }}
+                                        >
+                                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, color: palette.color }}>
+                                                    <ShieldAlert size={14} />
+                                                    <span>Pre-Execution Risk: {ra.riskLevel.toUpperCase()}</span>
+                                                    <span style={{ opacity: 0.7, fontWeight: 500 }}>
+                                                        ({ra.statementTypes.join(', ')})
+                                                    </span>
+                                                </div>
+                                                {ra.affectedTables.length > 0 && (
+                                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                                        {ra.affectedTables.map((t) => (
+                                                            <span
+                                                                key={t.name}
+                                                                style={{
+                                                                    padding: '2px 8px',
+                                                                    borderRadius: 999,
+                                                                    background: 'rgba(0,0,0,0.2)',
+                                                                    border: '1px solid var(--border)',
+                                                                    color: 'var(--text-main)',
+                                                                    fontSize: '0.72rem',
+                                                                }}
+                                                            >
+                                                                {t.name}{t.approxRows !== null ? ` (~${t.approxRows.toLocaleString()} rows)` : ''}
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                            {ra.findings.map((f, idx) => (
+                                                <div key={`${f.code}-${idx}`} style={{ color: 'var(--text-main)', lineHeight: 1.4 }}>
+                                                    <strong>{f.title}:</strong> <span style={{ color: 'var(--text-secondary)' }}>{f.detail}</span>
+                                                </div>
+                                            ))}
+                                            {ra.executionPolicy.explainMode === 'plan-only' && (
+                                                <div style={{ color: '#38BDF8', fontSize: '0.74rem', fontWeight: 600 }}>
+                                                    {ra.executionPolicy.reason}
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })()}
                                 {error ? (
                                     <div className={styles.errorState}>
                                         <div className={styles.errorIcon}>⚠️</div>
@@ -534,6 +649,180 @@ const Workbench: React.FC<WorkbenchProps> = ({
                     </div>
                 </div>
             </div>
+
+            {pendingConfirmation && (() => {
+                const ra = pendingConfirmation.riskAssessment;
+                const palette = getRiskColors(ra.riskLevel);
+                return (
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        style={{
+                            position: 'fixed',
+                            inset: 0,
+                            zIndex: 1000,
+                            background: 'rgba(2, 6, 23, 0.75)',
+                            backdropFilter: 'blur(6px)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: 20,
+                        }}
+                    >
+                        <div
+                            style={{
+                                width: '100%',
+                                maxWidth: 560,
+                                background: 'var(--bg-card)',
+                                border: `1px solid ${palette.border}`,
+                                borderRadius: 16,
+                                padding: 22,
+                                boxShadow: '0 24px 64px rgba(0,0,0,0.45)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 14,
+                            }}
+                        >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                    <div
+                                        style={{
+                                            width: 36,
+                                            height: 36,
+                                            borderRadius: 10,
+                                            background: palette.bg,
+                                            border: `1px solid ${palette.border}`,
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            color: palette.color,
+                                        }}
+                                    >
+                                        <ShieldAlert size={18} />
+                                    </div>
+                                    <div>
+                                        <h3 style={{ margin: 0, fontSize: '1rem', color: 'var(--text-main)' }}>
+                                            Confirm High-Risk SQL Execution
+                                        </h3>
+                                        <span style={{ fontSize: '0.75rem', fontWeight: 700, color: palette.color }}>
+                                            Risk Level: {ra.riskLevel.toUpperCase()} · {ra.statementTypes.join(', ')}
+                                        </span>
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={onCancelDestructive}
+                                    aria-label="Cancel execution"
+                                    style={{
+                                        background: 'transparent',
+                                        border: 'none',
+                                        color: 'var(--text-secondary)',
+                                        cursor: 'pointer',
+                                        padding: 4,
+                                    }}
+                                >
+                                    <X size={18} />
+                                </button>
+                            </div>
+
+                            {ra.affectedTables.length > 0 && (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, fontSize: '0.78rem' }}>
+                                    <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>Affected tables:</span>
+                                    {ra.affectedTables.map((t) => (
+                                        <span
+                                            key={t.name}
+                                            style={{
+                                                padding: '2px 9px',
+                                                borderRadius: 999,
+                                                background: 'rgba(255,255,255,0.04)',
+                                                border: '1px solid var(--border)',
+                                                color: 'var(--text-main)',
+                                                fontWeight: 600,
+                                            }}
+                                        >
+                                            {t.name}{t.approxRows !== null ? ` (~${t.approxRows.toLocaleString()} rows)` : ''}
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                {ra.findings.map((f, idx) => {
+                                    const fColors = getRiskColors(f.severity);
+                                    return (
+                                        <div
+                                            key={`${f.code}-${idx}`}
+                                            style={{
+                                                padding: '9px 12px',
+                                                borderRadius: 10,
+                                                background: fColors.bg,
+                                                border: `1px solid ${fColors.border}`,
+                                                fontSize: '0.8rem',
+                                            }}
+                                        >
+                                            <div style={{ fontWeight: 700, color: fColors.color }}>{f.title}</div>
+                                            <div style={{ color: 'var(--text-main)', marginTop: 2, opacity: 0.9 }}>{f.detail}</div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+
+                            <pre
+                                style={{
+                                    margin: 0,
+                                    padding: '10px 12px',
+                                    borderRadius: 10,
+                                    background: 'rgba(0,0,0,0.25)',
+                                    border: '1px solid var(--border)',
+                                    color: 'var(--text-main)',
+                                    fontFamily: "'JetBrains Mono', monospace",
+                                    fontSize: '0.76rem',
+                                    maxHeight: 120,
+                                    overflow: 'auto',
+                                    whiteSpace: 'pre-wrap',
+                                }}
+                            >
+                                {pendingConfirmation.query}
+                            </pre>
+
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 4 }}>
+                                <button
+                                    type="button"
+                                    onClick={onCancelDestructive}
+                                    style={{
+                                        padding: '8px 16px',
+                                        borderRadius: 10,
+                                        border: '1px solid var(--border)',
+                                        background: 'transparent',
+                                        color: 'var(--text-main)',
+                                        fontWeight: 600,
+                                        fontSize: '0.82rem',
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={onConfirmDestructive}
+                                    style={{
+                                        padding: '8px 16px',
+                                        borderRadius: 10,
+                                        border: '1px solid rgba(239, 68, 68, 0.5)',
+                                        background: 'rgba(239, 68, 68, 0.85)',
+                                        color: '#FFFFFF',
+                                        fontWeight: 700,
+                                        fontSize: '0.82rem',
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    Confirm &amp; Execute
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            })()}
         </div>
     );
 };

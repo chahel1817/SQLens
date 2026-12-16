@@ -22,6 +22,7 @@ router.get('/benchmarks', authMiddleware, queryController.getBenchmarks);
 router.post('/seed-demo', authMiddleware, queryRateLimiter, queryController.seedDemo);
 router.post('/benchmark', authMiddleware, queryRateLimiter, queryController.runBenchmark);
 router.post('/compare', authMiddleware, queryRateLimiter, queryController.compareQueries);
+router.post('/inspect', authMiddleware, queryRateLimiter, queryController.inspectQuery);
 router.post('/run', authMiddleware, queryRateLimiter, queryController.runQuery);
 router.post('/ai-optimize', authMiddleware, aiRateLimiter, queryController.aiOptimize);
 
