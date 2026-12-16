@@ -1,4 +1,4 @@
-import type { SchemaColumn, SchemaOverview, SchemaTable } from './types';
+import type { RiskSeverity, SchemaColumn, SchemaOverview, SchemaTable } from './types';
 
 export interface MonacoMarkerData {
     severity: number;
@@ -718,5 +718,138 @@ export function validateSqlSyntax(
     }
 
     return { markers, errorCount, warningCount };
+}
+
+export interface ClientRiskPreview {
+    riskLevel: RiskSeverity;
+    reasons: string[];
+    affectedTables: string[];
+    isDestructive: boolean;
+    isMultiStatement: boolean;
+}
+
+const CLIENT_RISK_RANK: Record<RiskSeverity, number> = {
+    Low: 1,
+    Medium: 2,
+    High: 3,
+    Critical: 4,
+};
+
+function maxClientRisk(a: RiskSeverity, b: RiskSeverity): RiskSeverity {
+    return CLIENT_RISK_RANK[a] >= CLIENT_RISK_RANK[b] ? a : b;
+}
+
+export function assessClientQueryRisk(
+    sql: string,
+    schemaOverview: SchemaOverview | null
+): ClientRiskPreview {
+    const cleaned = stripStringsAndComments(sql);
+    const statements = cleaned
+        .split(';')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+    if (statements.length === 0) {
+        return {
+            riskLevel: 'Low',
+            reasons: [],
+            affectedTables: [],
+            isDestructive: false,
+            isMultiStatement: false,
+        };
+    }
+
+    const rowMap = new Map<string, number>();
+    for (const t of schemaOverview?.tables ?? []) {
+        rowMap.set(t.name.toLowerCase(), t.approxRows);
+    }
+
+    const tableSet = new Set<string>();
+    const ctes = extractCteNames(cleaned);
+    const tableRegex = /\b(?:FROM|JOIN|INTO|UPDATE|TABLE|TRUNCATE(?:\s+TABLE)?)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?([a-zA-Z_][a-zA-Z0-9_]*)(?!\s*\()/gi;
+    let tm: RegExpExecArray | null;
+    while ((tm = tableRegex.exec(cleaned)) !== null) {
+        const name = tm[1].toLowerCase();
+        if (!ctes.has(name) && name !== 'information_schema' && name !== 'pg_catalog' && name !== 'dual') {
+            tableSet.add(name);
+        }
+    }
+
+    let riskLevel: RiskSeverity = 'Low';
+    const reasons: string[] = [];
+    let isDestructive = false;
+    const isMultiStatement = statements.length > 1;
+
+    if (isMultiStatement) {
+        riskLevel = maxClientRisk(riskLevel, 'High');
+        reasons.push(`Multiple statements (${statements.length})`);
+    }
+
+    for (const stmt of statements) {
+        const upper = stmt.toUpperCase();
+        if (/^DROP\b/.test(upper)) {
+            riskLevel = maxClientRisk(riskLevel, 'Critical');
+            isDestructive = true;
+            reasons.push('DROP statement');
+        } else if (/^TRUNCATE\b/.test(upper)) {
+            riskLevel = maxClientRisk(riskLevel, 'Critical');
+            isDestructive = true;
+            reasons.push('TRUNCATE table');
+        } else if (/^DELETE\b/.test(upper)) {
+            isDestructive = true;
+            if (!/\bWHERE\b/.test(upper)) {
+                riskLevel = maxClientRisk(riskLevel, 'Critical');
+                reasons.push('DELETE without WHERE');
+            } else {
+                riskLevel = maxClientRisk(riskLevel, 'Medium');
+                reasons.push('DELETE mutation');
+            }
+        } else if (/^UPDATE\b/.test(upper)) {
+            if (!/\bWHERE\b/.test(upper)) {
+                riskLevel = maxClientRisk(riskLevel, 'Critical');
+                isDestructive = true;
+                reasons.push('UPDATE without WHERE');
+            } else {
+                const maxRows = Array.from(tableSet).reduce((m, t) => Math.max(m, rowMap.get(t) ?? 0), 0);
+                if (maxRows >= 500 || /\b(>|>=|<|<=|!=|<>|LIKE|OR|IN\s*\()\b/.test(upper.split(/\bWHERE\b/)[1] || '')) {
+                    riskLevel = maxClientRisk(riskLevel, 'High');
+                    isDestructive = true;
+                    reasons.push('Broad UPDATE');
+                } else {
+                    riskLevel = maxClientRisk(riskLevel, 'Medium');
+                    reasons.push('UPDATE mutation');
+                }
+            }
+        } else if (/^WITH\s+RECURSIVE\b/.test(upper)) {
+            riskLevel = maxClientRisk(riskLevel, 'High');
+            reasons.push('Recursive CTE');
+        } else if (/^WITH\b/.test(upper) && /\b(INSERT|UPDATE|DELETE)\b/.test(upper)) {
+            riskLevel = maxClientRisk(riskLevel, 'High');
+            isDestructive = true;
+            reasons.push('Data-modifying CTE');
+        } else if (/^SELECT\b|^WITH\b/.test(upper)) {
+            if (/\bCROSS\s+JOIN\b|\bJOIN\b[\s\S]*?\bON\s+(?:1\s*=\s*1|TRUE)\b/.test(upper)) {
+                riskLevel = maxClientRisk(riskLevel, 'High');
+                reasons.push('Cartesian JOIN');
+            }
+            if (!/\bLIMIT\b/.test(upper) && !/\bCOUNT\s*\(/.test(upper)) {
+                riskLevel = maxClientRisk(riskLevel, 'Medium');
+                reasons.push('SELECT without LIMIT');
+            }
+        }
+    }
+
+    if (/\b(?:nextval|setval|currval|pg_sleep|pg_terminate_backend|pg_cancel_backend|lo_import|lo_export|dblink|dblink_exec|txid_current|set_config|random|clock_timestamp)\s*\(/i.test(cleaned)) {
+        riskLevel = maxClientRisk(riskLevel, 'Medium');
+        reasons.push('Side-effecting function (plan-only EXPLAIN)');
+    }
+
+    return {
+        riskLevel,
+        reasons: Array.from(new Set(reasons)),
+        affectedTables: Array.from(tableSet),
+        isDestructive,
+        isMultiStatement,
+    };
 }
 

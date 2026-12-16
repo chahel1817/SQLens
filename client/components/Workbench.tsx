@@ -26,6 +26,8 @@ import PipelineView from './PipelineView';
 import SchemaExplorer from './SchemaExplorer';
 import BenchmarkComparison from './BenchmarkComparison';
 import {
+    assessClientQueryRisk,
+    ClientRiskPreview,
     MonacoApiLike,
     MonacoDisposable,
     MonacoTextModel,
@@ -170,17 +172,26 @@ const Workbench: React.FC<WorkbenchProps> = ({
         errorCount: 0,
         warningCount: 0,
     });
+    const [liveRisk, setLiveRisk] = useState<ClientRiskPreview>({
+        riskLevel: 'Low',
+        reasons: [],
+        affectedTables: [],
+        isDestructive: false,
+        isMultiStatement: false,
+    });
 
     const runValidation = useCallback(() => {
         const monaco = monacoRef.current;
         const model = modelRef.current;
         if (!monaco || !model) return;
-        const validation = validateSqlSyntax(model.getValue(), schemaRef.current, monaco.MarkerSeverity);
+        const sqlText = model.getValue();
+        const validation = validateSqlSyntax(sqlText, schemaRef.current, monaco.MarkerSeverity);
         monaco.editor.setModelMarkers(model, 'sqlens-sql', validation.markers);
         setValidationSummary({
             errorCount: validation.errorCount,
             warningCount: validation.warningCount,
         });
+        setLiveRisk(assessClientQueryRisk(sqlText, schemaRef.current));
     }, []);
 
     useEffect(() => {
@@ -326,6 +337,29 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                     SQL Valid
                                 </span>
                             )}
+                            {liveRisk.reasons.length > 0 && (() => {
+                                const riskPalette = getRiskColors(liveRisk.riskLevel);
+                                return (
+                                    <span
+                                        title={`Pre-execution risk check: ${liveRisk.reasons.join(' • ')}${liveRisk.affectedTables.length > 0 ? ` | Tables: ${liveRisk.affectedTables.join(', ')}` : ''}`}
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 5,
+                                            padding: '3px 9px',
+                                            borderRadius: 999,
+                                            fontSize: '0.72rem',
+                                            fontWeight: 700,
+                                            color: riskPalette.color,
+                                            background: riskPalette.bg,
+                                            border: `1px solid ${riskPalette.border}`,
+                                        }}
+                                    >
+                                        <ShieldAlert size={12} />
+                                        Risk: {liveRisk.riskLevel} · {liveRisk.reasons[0]}
+                                    </span>
+                                );
+                            })()}
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                             <button
