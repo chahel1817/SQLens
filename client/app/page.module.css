@@ -114,13 +114,11 @@
 
 .logoImg {
   border-radius: 12px;
-  filter: drop-shadow(0 4px 12px rgba(106, 17, 203, 0.3));
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .logoArea:hover .logoImg {
   transform: scale(1.08) rotate(-3deg);
-  filter: drop-shadow(0 6px 20px var(--brand-accent));
 }
 
 .logoText {
@@ -533,14 +531,6 @@
 
 .heroLeft {
   flex: 1;
-}
-
-.brandName,
-.footerBrandName {
-  background: var(--gradient-btn);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
 }
 
 .heroTitle {
