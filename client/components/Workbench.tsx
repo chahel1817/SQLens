@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useCallback } from 'react';
-import Editor from '@monaco-editor/react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Editor, { type OnMount } from '@monaco-editor/react';
 import {
     ZapIcon,
     Play,
@@ -11,7 +11,9 @@ import {
     Terminal,
     Search,
     GitBranch,
-    Gauge
+    Gauge,
+    AlertTriangle,
+    CheckCircle2
 } from 'lucide-react';
 import styles from '../app/page.module.css';
 import { BenchmarkHistoryRow, BenchmarkResult, QueryResult, SchemaOverview } from './types';
@@ -19,6 +21,13 @@ import VisualPlan from './VisualPlan';
 import PipelineView from './PipelineView';
 import SchemaExplorer from './SchemaExplorer';
 import BenchmarkComparison from './BenchmarkComparison';
+import {
+    MonacoApiLike,
+    MonacoDisposable,
+    MonacoTextModel,
+    registerSqlIntelliSense,
+    validateSqlSyntax,
+} from './sqlIntelliSense';
 
 type MonacoEditorHandle = {
     getValue: () => string;
@@ -121,8 +130,72 @@ const Workbench: React.FC<WorkbenchProps> = ({
         onRun();
     }, [onRun, editorRef, query, setQuery]);
 
-    const [showFullHistory, setShowFullHistory] = React.useState(false);
+    const [showFullHistory, setShowFullHistory] = useState(false);
     const displayedHistory = showFullHistory ? history : history.slice(0, 3);
+
+    const schemaRef = useRef<SchemaOverview | null>(schemaOverview);
+    const monacoRef = useRef<MonacoApiLike | null>(null);
+    const modelRef = useRef<MonacoTextModel | null>(null);
+    const validationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const intelliSenseDisposableRef = useRef<MonacoDisposable | null>(null);
+    const contentListenerRef = useRef<MonacoDisposable | null>(null);
+    const [validationSummary, setValidationSummary] = useState<{ errorCount: number; warningCount: number }>({
+        errorCount: 0,
+        warningCount: 0,
+    });
+
+    const runValidation = useCallback(() => {
+        const monaco = monacoRef.current;
+        const model = modelRef.current;
+        if (!monaco || !model) return;
+        const validation = validateSqlSyntax(model.getValue(), schemaRef.current, monaco.MarkerSeverity);
+        monaco.editor.setModelMarkers(model, 'sqlens-sql', validation.markers);
+        setValidationSummary({
+            errorCount: validation.errorCount,
+            warningCount: validation.warningCount,
+        });
+    }, []);
+
+    useEffect(() => {
+        schemaRef.current = schemaOverview;
+        runValidation();
+    }, [schemaOverview, runValidation]);
+
+    useEffect(() => {
+        return () => {
+            if (validationTimerRef.current) clearTimeout(validationTimerRef.current);
+            intelliSenseDisposableRef.current?.dispose();
+            contentListenerRef.current?.dispose();
+        };
+    }, []);
+
+    const onEditorMount: OnMount = useCallback(
+        (editor, monaco) => {
+            handleEditorDidMount(
+                editor as unknown as MonacoEditorHandle,
+                monaco as unknown as MonacoApiHandle
+            );
+
+            const monacoLike = monaco as unknown as MonacoApiLike;
+            const model = editor.getModel() as unknown as MonacoTextModel | null;
+            monacoRef.current = monacoLike;
+            modelRef.current = model;
+
+            intelliSenseDisposableRef.current?.dispose();
+            intelliSenseDisposableRef.current = registerSqlIntelliSense(monacoLike, () => schemaRef.current);
+
+            contentListenerRef.current?.dispose();
+            contentListenerRef.current = editor.onDidChangeModelContent(() => {
+                if (validationTimerRef.current) clearTimeout(validationTimerRef.current);
+                validationTimerRef.current = setTimeout(() => {
+                    runValidation();
+                }, 200);
+            });
+
+            runValidation();
+        },
+        [handleEditorDidMount, runValidation]
+    );
 
     return (
         <div className={styles.workspaceLayout}>
@@ -164,10 +237,68 @@ const Workbench: React.FC<WorkbenchProps> = ({
                 {/* SQL Editor */}
                 <div className={styles.editorSection}>
                     <div className={styles.editorTopBar}>
-                        <div className={styles.editorTabs}>
+                        <div className={styles.editorTabs} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                             <div className={styles.tabFile}>
                                 <Terminal size={14} /> main.sql
                             </div>
+                            {validationSummary.errorCount > 0 ? (
+                                <span
+                                    title="Fix syntax markers highlighted in the editor before running"
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 5,
+                                        padding: '3px 9px',
+                                        borderRadius: 999,
+                                        fontSize: '0.72rem',
+                                        fontWeight: 600,
+                                        color: '#FCA5A5',
+                                        background: 'rgba(239, 68, 68, 0.14)',
+                                        border: '1px solid rgba(239, 68, 68, 0.35)',
+                                    }}
+                                >
+                                    <AlertTriangle size={12} />
+                                    {validationSummary.errorCount} syntax {validationSummary.errorCount === 1 ? 'issue' : 'issues'}
+                                </span>
+                            ) : validationSummary.warningCount > 0 ? (
+                                <span
+                                    title="Schema warning highlighted in the editor"
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 5,
+                                        padding: '3px 9px',
+                                        borderRadius: 999,
+                                        fontSize: '0.72rem',
+                                        fontWeight: 600,
+                                        color: '#FCD34D',
+                                        background: 'rgba(245, 158, 11, 0.14)',
+                                        border: '1px solid rgba(245, 158, 11, 0.35)',
+                                    }}
+                                >
+                                    <AlertTriangle size={12} />
+                                    {validationSummary.warningCount} schema {validationSummary.warningCount === 1 ? 'warning' : 'warnings'}
+                                </span>
+                            ) : (
+                                <span
+                                    title="Database-aware autocomplete, hover info, and live syntax check active"
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 5,
+                                        padding: '3px 9px',
+                                        borderRadius: 999,
+                                        fontSize: '0.72rem',
+                                        fontWeight: 600,
+                                        color: '#4ADE80',
+                                        background: 'rgba(34, 197, 94, 0.1)',
+                                        border: '1px solid rgba(34, 197, 94, 0.25)',
+                                    }}
+                                >
+                                    <CheckCircle2 size={12} />
+                                    SQL Valid
+                                </span>
+                            )}
                         </div>
                         <button
                             className={`${styles.runBtn} ${isExecuting ? styles.btnLoading : ''}`}
@@ -188,7 +319,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
                             defaultLanguage="mysql"
                             theme={['one-light', 'yeti', 'solarized-light'].includes(theme) ? 'vs-light' : 'vs-dark'}
                             defaultValue={query}
-                            onMount={handleEditorDidMount}
+                            onMount={onEditorMount}
                             options={{
                                 minimap: { enabled: false },
                                 fontSize: 14,
@@ -200,6 +331,10 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                 renderLineHighlight: 'all',
                                 cursorBlinking: 'smooth',
                                 suggestOnTriggerCharacters: true,
+                                quickSuggestions: { other: true, comments: false, strings: false },
+                                wordBasedSuggestions: 'off',
+                                parameterHints: { enabled: true },
+                                hover: { enabled: true, delay: 250 },
                                 scrollbar: {
                                     vertical: 'visible',
                                     horizontal: 'visible',
