@@ -30,7 +30,8 @@ import {
   SchemaOverview,
   BenchmarkResult,
   BenchmarkHistoryRow,
-  RiskAssessment
+  RiskAssessment,
+  SavedQuery
 } from './types';
 
 const TEMPLATES = [
@@ -179,6 +180,10 @@ export default function DashboardPage() {
     query: string;
     riskAssessment: RiskAssessment;
   } | null>(null);
+  const [savedQueries, setSavedQueries] = useState<SavedQuery[]>([]);
+  const [savedFolders, setSavedFolders] = useState<string[]>([]);
+  const [isSavedLoading, setIsSavedLoading] = useState(false);
+  const [isSavingQuery, setIsSavingQuery] = useState(false);
 
   const editorRef = useRef<MonacoEditor | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
@@ -281,6 +286,7 @@ export default function DashboardPage() {
       void fetchStats(savedToken);
       void fetchSchema(savedToken);
       void fetchBenchmarks(savedToken);
+      void fetchSavedQueries(savedToken);
     }, 0);
 
     const evtSource = new EventSource(`${API_URL}/api/stats/stream?token=${savedToken}`);
@@ -417,6 +423,100 @@ export default function DashboardPage() {
   const handleCancelDestructive = useCallback(() => {
     setPendingConfirmation(null);
   }, []);
+
+  const fetchSavedQueries = useCallback(async (authToken: string) => {
+    setIsSavedLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/api/query/saved`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setSavedQueries(data.savedQueries || []);
+        setSavedFolders(data.folders || []);
+      }
+    } catch (err) {
+      console.error('Saved queries fetch fail:', err);
+    } finally {
+      setIsSavedLoading(false);
+    }
+  }, []);
+
+  const handleSaveQuery = useCallback(async (payload: {
+    id?: number;
+    title: string;
+    folder: string;
+    description: string;
+    tags: string;
+    sqlText: string;
+    changeNote: string;
+  }) => {
+    if (!token) return;
+    setIsSavingQuery(true);
+    setError(null);
+    try {
+      const isEdit = Boolean(payload.id);
+      const url = isEdit ? `${API_URL}/api/query/saved/${payload.id}` : `${API_URL}/api/query/saved`;
+      const res = await fetch(url, {
+        method: isEdit ? 'PUT' : 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to save query');
+      await fetchSavedQueries(token);
+      setStatusToast(isEdit ? `Updated "${payload.title}"` : `Saved "${payload.title}" to ${payload.folder}`);
+      window.setTimeout(() => setStatusToast(null), 3500);
+    } catch (err: unknown) {
+      setError(getErrorMessage(err));
+    } finally {
+      setIsSavingQuery(false);
+    }
+  }, [token, fetchSavedQueries]);
+
+  const handleDuplicateSavedQuery = useCallback(async (id: number) => {
+    if (!token) return;
+    setError(null);
+    try {
+      const res = await fetch(`${API_URL}/api/query/saved/${id}/duplicate`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to duplicate query');
+      await fetchSavedQueries(token);
+      setStatusToast(`Duplicated "${data.savedQuery?.title || 'query'}"`);
+      window.setTimeout(() => setStatusToast(null), 3000);
+    } catch (err: unknown) {
+      setError(getErrorMessage(err));
+    }
+  }, [token, fetchSavedQueries]);
+
+  const handleDeleteSavedQuery = useCallback(async (id: number) => {
+    if (!token) return;
+    setError(null);
+    try {
+      const res = await fetch(`${API_URL}/api/query/saved/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to delete query');
+      await fetchSavedQueries(token);
+    } catch (err: unknown) {
+      setError(getErrorMessage(err));
+    }
+  }, [token, fetchSavedQueries]);
+
+  const handleRunSql = useCallback((sql: string) => {
+    editorRef.current?.setValue(sql);
+    setQuery(sql);
+    sessionStorage.setItem('sqlens_query', sql);
+    void executeQueryWithPolicy(sql, false);
+  }, [executeQueryWithPolicy]);
 
   const handleLogout = () => {
     clearClientSession();
@@ -880,6 +980,14 @@ export default function DashboardPage() {
             pendingConfirmation={pendingConfirmation}
             onConfirmDestructive={handleConfirmDestructive}
             onCancelDestructive={handleCancelDestructive}
+            savedQueries={savedQueries}
+            savedFolders={savedFolders}
+            isSavedLoading={isSavedLoading}
+            isSavingQuery={isSavingQuery}
+            onSaveQuery={handleSaveQuery}
+            onDuplicateSavedQuery={handleDuplicateSavedQuery}
+            onDeleteSavedQuery={handleDeleteSavedQuery}
+            onRunSql={handleRunSql}
             renderSuggestions={() => (
               <InsightPanel
                 suggestions={result?.suggestions || []}

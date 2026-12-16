@@ -17,14 +17,17 @@ import {
     ShieldAlert,
     Lock,
     Unlock,
-    X
+    X,
+    BookOpen,
+    Bookmark
 } from 'lucide-react';
 import styles from '../app/page.module.css';
-import { BenchmarkHistoryRow, BenchmarkResult, QueryResult, RiskAssessment, RiskSeverity, SchemaOverview } from './types';
+import { BenchmarkHistoryRow, BenchmarkResult, QueryResult, RiskAssessment, RiskSeverity, SavedQuery, SchemaOverview } from './types';
 import VisualPlan from './VisualPlan';
 import PipelineView from './PipelineView';
 import SchemaExplorer from './SchemaExplorer';
 import BenchmarkComparison from './BenchmarkComparison';
+import { QueryLibraryModal, SaveQueryModal } from './QueryLibraryModal';
 import {
     assessClientQueryRisk,
     ClientRiskPreview,
@@ -91,6 +94,22 @@ interface WorkbenchProps {
     pendingConfirmation: { query: string; riskAssessment: RiskAssessment } | null;
     onConfirmDestructive: () => void;
     onCancelDestructive: () => void;
+    savedQueries: SavedQuery[];
+    savedFolders: string[];
+    isSavedLoading: boolean;
+    isSavingQuery: boolean;
+    onSaveQuery: (payload: {
+        id?: number;
+        title: string;
+        folder: string;
+        description: string;
+        tags: string;
+        sqlText: string;
+        changeNote: string;
+    }) => Promise<void>;
+    onDuplicateSavedQuery: (id: number) => void;
+    onDeleteSavedQuery: (id: number) => void;
+    onRunSql: (sql: string) => void;
 }
 
 function getRiskColors(level: RiskSeverity) {
@@ -149,7 +168,15 @@ const Workbench: React.FC<WorkbenchProps> = ({
     onToggleReadOnly,
     pendingConfirmation,
     onConfirmDestructive,
-    onCancelDestructive
+    onCancelDestructive,
+    savedQueries,
+    savedFolders,
+    isSavedLoading,
+    isSavingQuery,
+    onSaveQuery,
+    onDuplicateSavedQuery,
+    onDeleteSavedQuery,
+    onRunSql
 }) => {
     const handleRunClick = useCallback(async () => {
         const finalQuery = editorRef.current ? editorRef.current.getValue() : query;
@@ -161,6 +188,13 @@ const Workbench: React.FC<WorkbenchProps> = ({
 
     const [showFullHistory, setShowFullHistory] = useState(false);
     const displayedHistory = showFullHistory ? history : history.slice(0, 3);
+    const [isLibraryOpen, setIsLibraryOpen] = useState(false);
+    const [saveModalState, setSaveModalState] = useState<{
+        open: boolean;
+        editing: SavedQuery | null;
+        prefillSql: string;
+        seedKey: number;
+    }>({ open: false, editing: null, prefillSql: '', seedKey: 0 });
 
     const schemaRef = useRef<SchemaOverview | null>(schemaOverview);
     const monacoRef = useRef<MonacoApiLike | null>(null);
@@ -361,7 +395,57 @@ const Workbench: React.FC<WorkbenchProps> = ({
                                 );
                             })()}
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <button
+                                type="button"
+                                onClick={() => setIsLibraryOpen(true)}
+                                title="Open Saved Queries & Practical SQL Library"
+                                style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                    padding: '7px 11px',
+                                    borderRadius: 10,
+                                    fontSize: '0.78rem',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    border: '1px solid var(--border)',
+                                    background: 'rgba(255, 255, 255, 0.03)',
+                                    color: 'var(--text-main)',
+                                }}
+                            >
+                                <BookOpen size={13} />
+                                Library ({savedQueries.length})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const currentSql = editorRef.current ? editorRef.current.getValue() : query;
+                                    setSaveModalState((prev) => ({
+                                        open: true,
+                                        editing: null,
+                                        prefillSql: currentSql,
+                                        seedKey: prev.seedKey + 1,
+                                    }));
+                                }}
+                                title="Save current query to a folder with tags and description"
+                                style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                    padding: '7px 11px',
+                                    borderRadius: 10,
+                                    fontSize: '0.78rem',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    border: '1px solid var(--border)',
+                                    background: 'rgba(255, 255, 255, 0.03)',
+                                    color: 'var(--text-main)',
+                                }}
+                            >
+                                <Bookmark size={13} />
+                                Save
+                            </button>
                             <button
                                 type="button"
                                 onClick={onToggleReadOnly}
@@ -662,9 +746,34 @@ const Workbench: React.FC<WorkbenchProps> = ({
                     <h4 className={styles.sideTitle}><History size={13} /> Recent Queries</h4>
                     <div className={styles.historyList}>
                         {displayedHistory.length > 0 ? displayedHistory.map((h, i) => (
-                            <button key={i} className={styles.historyItem} onClick={() => loadTemplate(h)}>
-                                <span className={styles.historyText}>{h}</span>
-                            </button>
+                            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <button className={styles.historyItem} style={{ flex: 1, minWidth: 0 }} onClick={() => loadTemplate(h)}>
+                                    <span className={styles.historyText}>{h}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    title="Save / Duplicate this query"
+                                    onClick={() => setSaveModalState((prev) => ({
+                                        open: true,
+                                        editing: null,
+                                        prefillSql: h,
+                                        seedKey: prev.seedKey + 1,
+                                    }))}
+                                    style={{
+                                        flexShrink: 0,
+                                        padding: '6px 8px',
+                                        borderRadius: 8,
+                                        border: '1px solid var(--border)',
+                                        background: 'transparent',
+                                        color: 'var(--text-secondary)',
+                                        cursor: 'pointer',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                    }}
+                                >
+                                    <Bookmark size={12} />
+                                </button>
+                            </div>
                         )) : <p style={{ opacity: 0.5, fontSize: '0.78rem', margin: 0 }}>No history yet.</p>}
 
                         {history.length > 3 && (
@@ -683,6 +792,68 @@ const Workbench: React.FC<WorkbenchProps> = ({
                     </div>
                 </div>
             </div>
+
+            <QueryLibraryModal
+                isOpen={isLibraryOpen}
+                savedQueries={savedQueries}
+                folders={savedFolders}
+                isLoading={isSavedLoading}
+                onClose={() => setIsLibraryOpen(false)}
+                onLoadSql={(sql) => loadTemplate(sql)}
+                onRunSql={(sql) => onRunSql(sql)}
+                onOpenCreate={(prefill) => {
+                    const fallbackSql = editorRef.current ? editorRef.current.getValue() : query;
+                    setSaveModalState((prev) => ({
+                        open: true,
+                        editing: prefill
+                            ? {
+                                id: 0,
+                                title: prefill.title || '',
+                                folder: prefill.folder || 'General',
+                                description: prefill.description || '',
+                                tags: prefill.tags || [],
+                                sqlText: prefill.sqlText || fallbackSql,
+                                currentVersion: 1,
+                                createdAt: '',
+                                updatedAt: '',
+                                versions: [],
+                            }
+                            : null,
+                        prefillSql: prefill?.sqlText || fallbackSql,
+                        seedKey: prev.seedKey + 1,
+                    }));
+                }}
+                onOpenEdit={(sq) => {
+                    setSaveModalState((prev) => ({
+                        open: true,
+                        editing: sq,
+                        prefillSql: sq.sqlText,
+                        seedKey: prev.seedKey + 1,
+                    }));
+                }}
+                onDuplicate={onDuplicateSavedQuery}
+                onDelete={onDeleteSavedQuery}
+            />
+
+            <SaveQueryModal
+                key={saveModalState.seedKey}
+                isOpen={saveModalState.open}
+                editingQuery={saveModalState.editing && saveModalState.editing.id > 0 ? saveModalState.editing : null}
+                initialSql={saveModalState.editing?.sqlText || saveModalState.prefillSql}
+                initialDraft={saveModalState.editing && saveModalState.editing.id === 0 ? {
+                    title: saveModalState.editing.title,
+                    folder: saveModalState.editing.folder,
+                    description: saveModalState.editing.description,
+                    tags: saveModalState.editing.tags,
+                } : null}
+                existingFolders={savedFolders}
+                isSaving={isSavingQuery}
+                onClose={() => setSaveModalState((prev) => ({ ...prev, open: false }))}
+                onSave={async (payload) => {
+                    await onSaveQuery(payload);
+                    setSaveModalState((prev) => ({ ...prev, open: false }));
+                }}
+            />
 
             {pendingConfirmation && (() => {
                 const ra = pendingConfirmation.riskAssessment;

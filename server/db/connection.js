@@ -110,6 +110,43 @@ const ensureTelemetrySchema = () => {
                     CREATE INDEX IF NOT EXISTS idx_history_user_created
                     ON public.query_history(user_id, created_at DESC);
                 `);
+
+                await queryWithRetry(`
+                    CREATE TABLE IF NOT EXISTS public.saved_queries (
+                        id SERIAL PRIMARY KEY,
+                        user_id INT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+                        title TEXT NOT NULL,
+                        folder TEXT NOT NULL DEFAULT 'General',
+                        description TEXT DEFAULT '',
+                        tags TEXT[] DEFAULT '{}',
+                        sql_text TEXT NOT NULL,
+                        current_version INT NOT NULL DEFAULT 1,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    );
+                `);
+
+                await queryWithRetry(`
+                    CREATE INDEX IF NOT EXISTS idx_saved_queries_user_folder
+                    ON public.saved_queries(user_id, folder, updated_at DESC);
+                `);
+
+                await queryWithRetry(`
+                    CREATE TABLE IF NOT EXISTS public.saved_query_versions (
+                        id SERIAL PRIMARY KEY,
+                        saved_query_id INT NOT NULL REFERENCES public.saved_queries(id) ON DELETE CASCADE,
+                        user_id INT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+                        version_number INT NOT NULL,
+                        sql_text TEXT NOT NULL,
+                        change_note TEXT DEFAULT '',
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    );
+                `);
+
+                await queryWithRetry(`
+                    CREATE INDEX IF NOT EXISTS idx_saved_query_versions_parent
+                    ON public.saved_query_versions(saved_query_id, version_number DESC);
+                `);
             } catch (err) {
                 console.warn('Telemetry schema migration check skipped/failed:', err.message);
             }

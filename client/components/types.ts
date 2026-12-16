@@ -236,6 +236,27 @@ export type RiskAssessment = {
     executionPolicy: ExecutionPolicy;
 };
 
+export type SavedQueryVersion = {
+    id: number;
+    versionNumber: number;
+    sqlText: string;
+    changeNote: string;
+    createdAt: string;
+};
+
+export type SavedQuery = {
+    id: number;
+    title: string;
+    folder: string;
+    description: string;
+    tags: string[];
+    sqlText: string;
+    currentVersion: number;
+    createdAt: string;
+    updatedAt: string;
+    versions: SavedQueryVersion[];
+};
+
 export type QueryResult = {
     results: Record<string, unknown>[];
     rowCount: number | null;

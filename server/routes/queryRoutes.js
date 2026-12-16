@@ -19,6 +19,11 @@ const aiRateLimiter = createRateLimiter({
 // ALL query routes are protected by authMiddleware + per-user rate limiters
 router.get('/schema', authMiddleware, queryController.getSchema);
 router.get('/benchmarks', authMiddleware, queryController.getBenchmarks);
+router.get('/saved', authMiddleware, queryController.listSavedQueries);
+router.post('/saved', authMiddleware, queryController.createSavedQuery);
+router.put('/saved/:id', authMiddleware, queryController.updateSavedQuery);
+router.post('/saved/:id/duplicate', authMiddleware, queryController.duplicateSavedQuery);
+router.delete('/saved/:id', authMiddleware, queryController.deleteSavedQuery);
 router.post('/seed-demo', authMiddleware, queryRateLimiter, queryController.seedDemo);
 router.post('/benchmark', authMiddleware, queryRateLimiter, queryController.runBenchmark);
 router.post('/compare', authMiddleware, queryRateLimiter, queryController.compareQueries);

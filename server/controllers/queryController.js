@@ -5,6 +5,7 @@ const quotaService = require('../services/quotaService');
 const benchmarkService = require('../services/benchmarkService');
 const indexAdvisorService = require('../services/indexAdvisorService');
 const querySafetyService = require('../services/querySafetyService');
+const savedQueryService = require('../services/savedQueryService');
 
 const STATEMENT_TIMEOUT_MS = 8000;
 
@@ -833,5 +834,55 @@ exports.aiOptimize = async (req, res) => {
             error: 'The AI engine encountered a critical error.',
             details: error.message
         });
+    }
+};
+
+exports.listSavedQueries = async (req, res) => {
+    try {
+        const data = await savedQueryService.listSavedQueries(req.user.id);
+        res.json(data);
+    } catch (error) {
+        console.error('List Saved Queries Error:', error.message);
+        res.status(500).json({ error: 'Failed to load saved queries.' });
+    }
+};
+
+exports.createSavedQuery = async (req, res) => {
+    try {
+        const savedQuery = await savedQueryService.createSavedQuery(req.user.id, req.body || {});
+        res.status(201).json({ savedQuery });
+    } catch (error) {
+        const status = /required/i.test(error.message) ? 400 : 500;
+        res.status(status).json({ error: error.message || 'Failed to save query.' });
+    }
+};
+
+exports.updateSavedQuery = async (req, res) => {
+    try {
+        const savedQuery = await savedQueryService.updateSavedQuery(req.user.id, req.params.id, req.body || {});
+        res.json({ savedQuery });
+    } catch (error) {
+        const status = /not found/i.test(error.message) ? 404 : /required|invalid/i.test(error.message) ? 400 : 500;
+        res.status(status).json({ error: error.message || 'Failed to update saved query.' });
+    }
+};
+
+exports.duplicateSavedQuery = async (req, res) => {
+    try {
+        const savedQuery = await savedQueryService.duplicateSavedQuery(req.user.id, req.params.id);
+        res.status(201).json({ savedQuery });
+    } catch (error) {
+        const status = /not found/i.test(error.message) ? 404 : /invalid/i.test(error.message) ? 400 : 500;
+        res.status(status).json({ error: error.message || 'Failed to duplicate saved query.' });
+    }
+};
+
+exports.deleteSavedQuery = async (req, res) => {
+    try {
+        const result = await savedQueryService.deleteSavedQuery(req.user.id, req.params.id);
+        res.json(result);
+    } catch (error) {
+        const status = /not found/i.test(error.message) ? 404 : /invalid/i.test(error.message) ? 400 : 500;
+        res.status(status).json({ error: error.message || 'Failed to delete saved query.' });
     }
 };
