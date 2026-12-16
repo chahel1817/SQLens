@@ -13,7 +13,7 @@ flowchart LR
     API -->|Circuit Breaker| AI["OpenRouter LLM + Rule & Index Advisor"]
     Guard -->|IPv4 Session Pooler| PG["PostgreSQL"]
     PG --> Schemas["Tenant Schemas (user_1, user_2, ...)"]
-    PG --> History["public.users, query_history & query_benchmarks"]
+    PG --> History["public.users, query_history, query_benchmarks & saved_queries"]
 ```
 
 ---
@@ -71,10 +71,19 @@ flowchart LR
 ### 6. Real-Time Telemetry, Workbench & Supporting Pages
 * **Overview, Analytics & Logs ([`statsService.js`](server/services/statsService.js), [`statsRoutes.js`](server/routes/statsRoutes.js), [`TelemetryGrid.tsx`](client/components/TelemetryGrid.tsx), [`QueryHistory.tsx`](client/components/QueryHistory.tsx)):**
   * Streams live per-user updates every `5s` via SSE (`/api/stats/stream`): QPS (1m), P95 latency (24h), slow queries (`>250ms`), 5-minute throughput buckets (last 60m), Index Plan Efficiency %, 8KB Buffer Cache Hit Rate %, `pg.Pool` (`active`, `idle`, `waiting`, `total`), Sandbox Storage Quota %, AI Circuit Breaker state, and execution audit logs.
-* **Workbench Tools ([`Workbench.tsx`](client/components/Workbench.tsx), [`SchemaExplorer.tsx`](client/components/SchemaExplorer.tsx)):**
+* **Workbench Tools ([`Workbench.tsx`](client/components/Workbench.tsx), [`sqlIntelliSense.ts`](client/components/sqlIntelliSense.ts), [`SchemaExplorer.tsx`](client/components/SchemaExplorer.tsx), [`QueryLibraryModal.tsx`](client/components/QueryLibraryModal.tsx)):**
+  * **Database-Aware Monaco Editor:** Context-aware table and column autocomplete (`FROM`/`JOIN` + `table.`/`alias.` qualification), SQL keyword & snippet function suggestions, Markdown hover tooltips (row counts, types, PKs, indexes), real-time syntax/schema markers, and a live pre-execution risk pill.
   * **Schema Explorer & 1-Click Demo Playground:** Introspects tables, row estimates, sizes, columns, PKs, and indexes (`GET /api/query/schema`), and seeds `departments` (6 rows) + `orders_demo` (3,000 rows) via `POST /api/query/seed-demo`.
-  * **Monaco Editor & Themes:** `⌘/Ctrl+Enter` execution, compact template pills, recent query history, JSON copy, and 11 color themes (`One Dark`, `One Light`, `Material`, `Monokai`, `Oceanic Next`, `Nord`, `Yeti`, `VS Code`, `Solarized Dark`, `Solarized Light`, `Twilight`).
+  * **Saved Queries, Versioning & Practical SQL Library:** Save queries into folders with descriptions and tags (`public.saved_queries`), automatically track SQL edits as numbered versions (`public.saved_query_versions`), duplicate saved or recent queries in 1 click, and run/save 10 curated examples across **JOINs**, **Window Functions**, **CTEs**, **Indexing**, and **Aggregation**.
+  * **Themes & Settings Modal:** `⌘/Ctrl+Enter` execution, 11 color themes (`One Dark`, `One Light`, `Material`, `Monokai`, `Oceanic Next`, `Nord`, `Yeti`, `VS Code`, `Solarized Dark`, `Solarized Light`, `Twilight`), and an interactive **Settings** modal showing sandbox schema, storage quota, circuit breaker state, Read-Only Mode toggle, and local history clearing.
 * **Documentation Routes:** `/docs`, `/api-docs`, and `/help`.
+
+### 7. Pre-Execution Security, Risk Validation & Safe `EXPLAIN` Policy
+* **Pre-Execution Risk Analyzer ([`querySafetyService.js`](server/services/querySafetyService.js), [`queryController.js`](server/controllers/queryController.js)):**
+  * Parses and classifies SQL statements, detects **multi-statement batches**, extracts affected tables with `pg_class.reltuples` row estimates, and scores queries (`Low` / `Medium` / `High` / `Critical`) for patterns such as `SELECT` without `LIMIT`, `DELETE`/`UPDATE` without `WHERE`, `DROP`/`TRUNCATE`, broad `UPDATE`s, Cartesian `JOIN`s, and recursive CTEs.
+  * **Destructive Confirmation Gate:** Returns `409 Conflict` (`requiresConfirmation: true`) for destructive or multi-statement SQL until explicitly confirmed in the UI modal.
+  * **Read-Only Mode:** Enforces both application-layer blocking (`422`) and PostgreSQL kernel-level `SET LOCAL transaction_read_only = on`.
+  * **Safe `EXPLAIN` Policy:** Never runs `EXPLAIN (ANALYZE, BUFFERS)` on mutations, data-modifying CTEs (`WITH ... INSERT/UPDATE/DELETE`), or queries containing potentially side-effecting functions (`nextval`, `setval`, `pg_sleep`, `random`, `clock_timestamp`, `dblink`, etc.), downgrading safely to plan-only `EXPLAIN (FORMAT JSON)`.
 
 ---
 
@@ -87,7 +96,13 @@ flowchart LR
 | `GET` | `/api/query/schema` | JWT | List tables, columns, row estimates, sizes, and indexes in tenant schema |
 | `GET` | `/api/query/benchmarks` | JWT | List recent saved Before/After query benchmark comparisons |
 | `POST` | `/api/query/seed-demo` | JWT + Rate Limit | Seed `departments` + `orders_demo` (3,000 rows) |
-| `POST` | `/api/query/run` | JWT + Rate Limit + Quota | Translate, execute, run `EXPLAIN`, index advisor, and log telemetry |
+| `POST` | `/api/query/inspect` | JWT + Rate Limit | Pre-flight SQL risk classification, affected tables, and safe EXPLAIN policy |
+| `POST` | `/api/query/run` | JWT + Rate Limit + Quota | Validate risk/read-only policy, translate, execute, run safe `EXPLAIN`, and log telemetry |
+| `GET` | `/api/query/saved` | JWT | List user's saved queries, folders, tags, and version history |
+| `POST` | `/api/query/saved` | JWT | Save a new SQL query (`v1`) with folder, description, and tags |
+| `PUT` | `/api/query/saved/:id` | JWT | Edit a saved query (auto-increments version when SQL changes) |
+| `POST` | `/api/query/saved/:id/duplicate` | JWT | Duplicate an existing saved query |
+| `DELETE` | `/api/query/saved/:id` | JWT | Delete a saved query |
 | `POST` | `/api/query/benchmark` | JWT + Rate Limit | Run 1-warmup + 3-pass `READ ONLY` baseline or after-index benchmark |
 | `POST` | `/api/query/compare` | JWT + Rate Limit | Compare Query A vs Query B under matching warm-cache conditions |
 | `POST` | `/api/query/ai-optimize` | JWT + Rate Limit | Run OpenRouter AI optimization (with circuit breaker + fallback) |
@@ -120,8 +135,10 @@ sqlens/
 │   │   ├── login/page.tsx          # Cold-start resilient login & engine status probe
 │   │   └── signup/page.tsx         # Password-rule validated signup
 │   └── components/
-│       ├── DashboardPage.tsx       # Main shell, SSE subscription, query/benchmark orchestration
-│       ├── Workbench.tsx           # Monaco editor, results table, tabs
+│       ├── DashboardPage.tsx       # Main shell, SSE subscription, settings modal, query/benchmark orchestration
+│       ├── Workbench.tsx           # Monaco editor, Read-Only toggle, risk banner, confirmation modal, tabs
+│       ├── sqlIntelliSense.ts      # Database-aware autocomplete, hover tooltips, syntax & live risk checker
+│       ├── QueryLibraryModal.tsx   # Saved queries (folders/tags/versions) & Practical SQL Library
 │       ├── BenchmarkComparison.tsx # Before vs After Query A/B & index comparison UI
 │       ├── PipelineView.tsx        # 4-stage AST / translator / planner / buffer inspector
 │       ├── VisualPlan.tsx          # Execution tree, side-by-side plan diff, join badges, fullscreen zoom
@@ -144,6 +161,8 @@ sqlens/
         ├── indexAdvisorService.js  # Plan/schema/workload index recommendations & hygiene checks
         ├── benchmarkService.js     # Warm-cache 3x median benchmarking & Before/After deltas
         ├── quotaService.js         # Per-tenant pg_total_relation_size quota enforcement
+        ├── querySafetyService.js   # Pre-execution SQL risk analyzer, read-only & safe EXPLAIN policy
+        ├── savedQueryService.js    # Saved queries, folders, tags, duplication & version history
         └── statsService.js         # User-scoped QPS, P95, slow queries, and buffer analytics
 ```
 
