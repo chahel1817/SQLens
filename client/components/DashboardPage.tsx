@@ -12,7 +12,12 @@ import {
   Palette,
   Check,
   Zap as ZapIcon,
-  LogOut
+  LogOut,
+  X,
+  Lock,
+  Unlock,
+  Trash2,
+  ShieldCheck
 } from 'lucide-react';
 import styles from '../app/page.module.css';
 
@@ -153,6 +158,7 @@ export default function DashboardPage() {
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [theme, setTheme] = useState('one-dark');
   const [showThemeMenu, setShowThemeMenu] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
 
   const [dbStats, setDbStats] = useState<DbStats | null>(null);
   const [slowQueries, setSlowQueries] = useState<SlowQuery[]>([]);
@@ -908,7 +914,14 @@ export default function DashboardPage() {
                 </div>
               )}
             </div>
-            <button className={styles.actionBtn} title="Settings"><Settings size={18} /></button>
+            <button
+              type="button"
+              className={styles.actionBtn}
+              onClick={() => setShowSettingsModal(true)}
+              title="Settings"
+            >
+              <Settings size={18} />
+            </button>
             <button className={styles.logoutBtn} onClick={handleLogout} title="Sign Out">
               <LogOut size={16} /> Logout
             </button>
@@ -1040,6 +1053,182 @@ export default function DashboardPage() {
           </div>
         </div>
       </footer>
+
+      {showSettingsModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1100,
+            background: 'rgba(2, 6, 23, 0.75)',
+            backdropFilter: 'blur(6px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 500,
+              background: 'var(--bg-card)',
+              border: '1px solid var(--border)',
+              borderRadius: 16,
+              padding: 22,
+              boxShadow: '0 24px 64px rgba(0,0,0,0.45)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 16,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <h3 style={{ margin: 0, fontSize: '1.05rem', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Settings size={17} color="var(--brand-accent)" />
+                SQLens Settings
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(false)}
+                aria-label="Close settings"
+                style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', padding: 4 }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ padding: 12, borderRadius: 12, background: 'var(--bg-page)', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.82rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: 'var(--text-secondary)' }}>Sandbox Schema</span>
+                <strong style={{ color: 'var(--text-main)', fontFamily: "'JetBrains Mono', monospace" }}>
+                  {schemaOverview?.schema || 'Isolated Tenant'}
+                </strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: 'var(--text-secondary)' }}>Storage Quota</span>
+                <strong style={{ color: 'var(--text-main)' }}>
+                  {dbStats?.storage
+                    ? `${dbStats.storage.usedMb} MB / ${dbStats.storage.quotaMb} MB (${dbStats.storage.percent}%)`
+                    : 'Active'}
+                </strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: 'var(--text-secondary)' }}>Circuit Breaker</span>
+                <strong style={{ color: dbStats?.circuitBreaker?.state === 'OPEN' ? '#FCA5A5' : '#4ADE80', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <ShieldCheck size={14} /> {dbStats?.circuitBreaker?.state || 'CLOSED'}
+                </strong>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 12, borderRadius: 12, background: 'var(--bg-page)', border: '1px solid var(--border)' }}>
+              <div>
+                <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-main)' }}>Read-Only Mode</div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                  Blocks writes, DDL, multi-statements, and side-effecting functions
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleReadOnly}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '7px 12px',
+                  borderRadius: 9,
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  border: readOnlyMode ? '1px solid rgba(56, 189, 248, 0.5)' : '1px solid var(--border)',
+                  background: readOnlyMode ? 'rgba(56, 189, 248, 0.14)' : 'transparent',
+                  color: readOnlyMode ? '#38BDF8' : 'var(--text-main)',
+                }}
+              >
+                {readOnlyMode ? <Lock size={13} /> : <Unlock size={13} />}
+                {readOnlyMode ? 'Enabled' : 'Disabled'}
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-secondary)' }}>Editor &amp; UI Theme</span>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                {THEMES.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => changeTheme(t.id)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 7,
+                      padding: '7px 10px',
+                      borderRadius: 9,
+                      border: theme === t.id ? '1px solid var(--brand-accent)' : '1px solid var(--border)',
+                      background: theme === t.id ? 'rgba(56,189,248,0.12)' : 'var(--bg-page)',
+                      color: 'var(--text-main)',
+                      fontSize: '0.74rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span style={{ width: 11, height: 11, borderRadius: '50%', background: t.color, border: '1px solid var(--border)', flexShrink: 0 }} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 8, borderTop: '1px solid var(--border)', flexWrap: 'wrap', gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setHistory([]);
+                  setResult(null);
+                  sessionStorage.removeItem('sqlens_history');
+                  sessionStorage.removeItem('sqlens_result');
+                  setStatusToast('Cleared local session history and cached results.');
+                  window.setTimeout(() => setStatusToast(null), 3000);
+                  setShowSettingsModal(false);
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '7px 12px',
+                  borderRadius: 9,
+                  border: '1px solid rgba(239,68,68,0.35)',
+                  background: 'rgba(239,68,68,0.1)',
+                  color: '#FCA5A5',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <Trash2 size={13} /> Clear Local History
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(false)}
+                style={{
+                  padding: '8px 16px',
+                  borderRadius: 9,
+                  border: 'none',
+                  background: 'var(--gradient-btn)',
+                  color: '#FFFFFF',
+                  fontSize: '0.8rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
